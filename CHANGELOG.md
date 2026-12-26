@@ -9,8 +9,9 @@
   keyed deduplication (`dedupe_ttl_ms`), and exhausted failure retention.
 - `Worker#run` and `#drain` can finish a successful job and claim one more in a
   single round trip. `Queue#finish_and_claim` checks the previous lease token first.
-- `enqueue_many` writes up to 250 jobs per Lua call. Jobs with the default retry
-  policy defer separate attempt metadata until the first claim.
+- `enqueue_many` writes up to 500 jobs per Lua call. Redis 8 uses exact dedupe
+  reservations with per-field expiry. Older Redis versions use expiring keys.
+- Jobs with the default retry policy defer separate attempt metadata until claim.
 - Optional `SpinKick::Pool` (`require "spin_kick/pool"`) for bounded multi-threaded CRuby
   concurrency with one Redis connection per worker. Pool drains claim one job at a time
   by default so waiting jobs do not consume their leases.

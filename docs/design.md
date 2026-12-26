@@ -6,8 +6,11 @@ The worker combines a fenced acknowledgement and one claim inside Lua. A token
 mismatch leaves the next job ready. If a reply is lost after execution, the
 next lease expires normally. Handlers still need idempotent side effects.
 
-Bulk writes reserve IDs once per chunk. Redis checks each dedupe key with
-`SET NX PX` before adding accepted IDs in FIFO order. For the default five
+Bulk writes reserve IDs once per chunk and add accepted IDs in FIFO order.
+Redis 8 first checks legacy reservation keys, then uses
+[`HSETEX FNX PX`](https://redis.io/docs/latest/commands/hsetex/) to reserve exact
+keys in one hash with independent expiry. If any candidate already exists, it
+tries the remaining candidates individually. Older Redis uses `SET NX PX`. For the default five
 attempts, the due time is a sixth payload field until claim creates the metadata
 entry. Existing five-field jobs retain their separate metadata.
 

@@ -163,18 +163,18 @@ fast.finish(rescued)
 
 keys = []
 values = []
-250.times do |i|
+500.times do |i|
   keys << "key-#{i}"
   values << "data-#{i}"
 end
 keys << "key-0"
 values << "ignored"
-check "duplicate in final one-item chunk", fast.enqueue_many("notify", keys, values), 250
+check "duplicate in final one-item chunk", fast.enqueue_many("notify", keys, values), 500
 fast_worker = SpinKick::Worker.new(fast, reg)
-check "drain respects limit", fast_worker.drain(249), 249
+check "drain respects limit", fast_worker.drain(499), 499
 check "no extra lease at limit", fast.counts[SpinKick::RUNNING], 0
 last = fast.claim(500)
-check "FIFO across bulk", last.key, "key-249"
+check "FIFO across bulk", last.key, "key-499"
 fast.finish(last)
 check "duplicate within a chunk", fast.enqueue_many("notify", ["x", "x"], ["日\x00", "ignored"], max_attempts: 1, correlation_id: "req.2"), 1
 single = fast.claim(10)
@@ -183,7 +183,29 @@ check "bulk correlation", single.correlation_id, "req.2"
 check "bulk custom attempts", fast.record_failure(single, "fail"), SpinKick::FAILED
 check "disabled dedupe", fast.enqueue_many("notify", ["y", "y"], ["1", "2"], dedupe_ttl_ms: 0), 2
 check "fused drain until empty", fast_worker.drain(10), 2
-check "done after empty fused claim", fast.counts[SpinKick::DONE], 254
+check "done after empty fused claim", fast.counts[SpinKick::DONE], 504
+
+# Reservations must survive completion, keep each TTL, and honor older writers.
+dedup = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:dedup")
+redis.call("SET", "#{prefix}:dedup:k:legacy", "old-id", "PX", "60000")
+check "legacy key blocks single enqueue", dedup.enqueue("legacy", "notify", "x").nil?, true
+check "legacy and repeated keys skipped", dedup.enqueue_many("notify", ["legacy", "left", "left", "right"], ["0", "1", "2", "3"]), 2
+check "mixed duplicates accept only new fields", dedup.enqueue_many("notify", ["left", "fresh", "right"], ["1", "2", "3"]), 1
+unique_jobs = dedup.claim_batch(3, 100)
+check "FIFO with duplicates", unique_jobs.map(&:key).join(","), "left,right,fresh"
+check "accepted jobs finish", dedup.finish_many(unique_jobs).all?, true
+check "completion preserves dedupe", dedup.enqueue("left", "notify", "x").nil?, true
+check "short-TTL job accepted", dedup.enqueue_many("notify", ["short", "long"], ["a", "b"], dedupe_ttl_ms: 2000), 2
+check "longer reservation accepted", !dedup.enqueue("longer", "notify", "c", dedupe_ttl_ms: 60000).nil?, true
+check "second lease still blocked", dedup.enqueue("short", "notify", "x").nil?, true
+deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+reopened = nil
+while reopened.nil? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+  sleep 0.025
+  reopened = dedup.enqueue("short", "notify", "after expiry")
+end
+check "short key accepted after expiry", !reopened.nil?, true
+check "different TTL unaffected by expiry", dedup.enqueue("longer", "notify", "x").nil?, true
 
 class StopHandler
   def initialize(worker) = @worker = worker

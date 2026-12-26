@@ -122,6 +122,7 @@ module SpinKick
   end
 
   class Queue
+    ENQUEUE_BATCH_SIZE: Integer
     ENQUEUE_LUA: String
     CLAIM_LUA: String
     ACK_FUNCTION: String

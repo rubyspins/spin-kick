@@ -131,19 +131,50 @@ module SpinKick
 
   # Reliable Redis job queue using Lists + atomic Lua + active lease ZSET + fencing tokens.
   class Queue
+    ENQUEUE_BATCH_SIZE = 500
     ENQUEUE_LUA = <<~LUA
-      -- KEYS[7..] are dedupe keys. Reserve sequential IDs, including gaps
+      -- Redis 8 can reserve many exact keys with individual expiry in one
+      -- command. Honor outstanding reservations from older SpinKick writers.
+      local function reserve_fields(count, ttl)
+        local legacy = redis.call('MGET', unpack(KEYS, 8))
+        local reserved, seen, fields = {}, {}, {}
+        local first_byte = tonumber(ARGV[5]) + 1
+        for i = 1, count do
+          local field = string.sub(KEYS[7+i], first_byte)
+          if not legacy[i] and not seen[field] then
+            seen[field] = true
+            reserved[i] = true
+            fields[#fields+1] = field
+            fields[#fields+1] = '1'
+          end
+        end
+        if #fields == 0 then return reserved end
+        if redis.call('HSETEX', KEYS[7], 'FNX', 'PX', ttl, 'FIELDS', #fields / 2, unpack(fields)) == 0 then
+          for i = 1, count do
+            if reserved[i] then
+              local field = string.sub(KEYS[7+i], first_byte)
+              reserved[i] = redis.call('HSETEX', KEYS[7], 'FNX', 'PX', ttl, 'FIELDS', 1, field, '1') == 1
+            end
+          end
+        end
+        return reserved
+      end
+
+      -- KEYS[8..] are legacy dedupe keys. Reserve sequential IDs, including gaps
       -- for duplicates, and write the accepted jobs in FIFO order.
-      local n = #KEYS - 6
-      local last = redis.call('INCRBY', KEYS[1], n)
+      local n = #KEYS - 7
       local immediate = tonumber(ARGV[1]) <= tonumber(ARGV[2])
       local ttl = tonumber(ARGV[3])
+      local last = redis.call('INCRBY', KEYS[1], n)
+      local compact = ttl > 0 and (redis.REDIS_VERSION_NUM or 0) >= 0x080000
+      local reserved = compact and reserve_fields(n, ARGV[3])
       local jobs, ids, metadata = {}, {}, {}
       for i = 1, n do
         local id = tostring(last - n + i)
-        if ttl <= 0 or redis.call('SET', KEYS[6+i], id, 'NX', 'PX', ttl) then
+        if ttl <= 0 or (compact and reserved[i]) or
+            (not compact and redis.call('SET', KEYS[7+i], id, 'NX', 'PX', ARGV[3])) then
           jobs[#jobs+1] = id
-          jobs[#jobs+1] = ARGV[4+i]
+          jobs[#jobs+1] = ARGV[5+i]
           ids[#ids+1] = id
           if ARGV[4] ~= '5' then
             metadata[#metadata+1] = id
@@ -160,7 +191,12 @@ module SpinKick
             redis.call('LPUSH', KEYS[6], '1')
           end
         else
-          for i = 1, #ids do redis.call('ZADD', KEYS[5], ARGV[1], ids[i]) end
+          local scores = {}
+          for i = 1, #ids do
+            scores[#scores+1] = ARGV[1]
+            scores[#scores+1] = ids[i]
+          end
+          redis.call('ZADD', KEYS[5], unpack(scores))
         end
       end
       if n == 1 then return ids[1] end
@@ -366,6 +402,8 @@ module SpinKick
       @sha_fail = ""
       @sha_retry = ""
       @sha_dismiss = ""
+      @k_dedupe = "#{namespace}:dedupe"
+      @dedupe_prefix = "#{namespace}:k:"
       @k_seq = "#{namespace}:seq"
       @k_jobs = "#{namespace}:jobs"
       @k_ready = "#{namespace}:ready"
@@ -391,7 +429,7 @@ module SpinKick
       enqueue_chunk(handler, [key], [payload], 0, 1, version, correlation_id, due, now, max_attempts, ttl)
     end
 
-    # Bound each Lua call to 250 jobs and return the number accepted.
+    # Bound each Lua call to 500 jobs and return the number accepted.
     def enqueue_many(handler, keys, payloads, version: 1, run_at_ms: nil, max_attempts: 5,
                      correlation_id: nil, dedupe_ttl_ms: nil)
       raise ArgumentError, "#{keys.length} keys but #{payloads.length} payloads" if keys.length != payloads.length
@@ -404,7 +442,7 @@ module SpinKick
       added = 0
       i = 0
       while i < keys.length
-        stop = i + 250
+        stop = i + ENQUEUE_BATCH_SIZE
         stop = keys.length if stop > keys.length
         reply = enqueue_chunk(handler, keys, payloads, i, stop, version, correlation_id, due, now, max_attempts, ttl)
         if stop == i + 1
@@ -635,15 +673,15 @@ module SpinKick
     # Pending jobs with the default retry policy need only the due time.
     # Append it as an optional sixth field. Older readers ignore extra fields.
     def enqueue_chunk(handler, keys, payloads, i, stop, version, correlation_id, due, now, max_attempts, ttl)
-      names = [@k_seq, @k_jobs, @k_meta, @k_ready, @k_delayed, @k_wake]
-      args = [due.to_s, now.to_s, ttl.to_s, max_attempts.to_s]
+      names = [@k_seq, @k_jobs, @k_meta, @k_ready, @k_delayed, @k_wake, @k_dedupe]
+      args = [due.to_s, now.to_s, ttl.to_s, max_attempts.to_s, @dedupe_prefix.bytesize.to_s]
       middle = Codec.pack([handler])
       tail = Codec.pack([version.to_s, correlation_id])
       tail << Codec.pack([due.to_s]) if max_attempts.to_s == "5"
       while i < stop
         key = keys[i]
         payload = payloads[i]
-        names << "#{@namespace}:k:#{key}"
+        names << "#{@dedupe_prefix}#{key}"
         args << "#{key.bytesize}:#{key}#{middle}#{payload.bytesize}:#{payload}#{tail}"
         i += 1
       end

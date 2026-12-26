@@ -17,10 +17,14 @@ env:
 
 jobs:
   redis:
+    name: Redis ${{ matrix.redis }}
+    strategy:
+      matrix:
+        redis: ["7", "8"]
     runs-on: ubuntu-latest
     services:
       redis:
-        image: redis:8
+        image: redis:${{ matrix.redis }}
         ports:
           - 6379:6379
     env:

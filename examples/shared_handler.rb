@@ -24,6 +24,7 @@ if engine == "kick"
   url = ENV.fetch("REDIS_URL", "redis://127.0.0.1:6379/0")
   redis = SpinKick.connect(url)
   queue = SpinKick::Queue.new(redis, namespace: "shared_example")
+  # Counts accepted jobs and skips keys still within their deduplication window.
   queue.enqueue_many("notify", %w[welcome-42 welcome-43],
                      ['{"user":42,"kind":"welcome"}', '{"user":43,"kind":"welcome"}'])
   registry = SpinKick::Registry.new.register("notify", handler)

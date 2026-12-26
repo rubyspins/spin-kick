@@ -41,8 +41,15 @@ running unchanged on both `spin-jobs` and `spin-kick`.
 ## Throughput
 
 `jobs.enqueue_many("notify", keys, payloads)` returns the number accepted.
-Keys and payloads must be parallel arrays of strings. Each group of up to 250
+Keys and payloads must be parallel arrays of strings. Each group of up to 500
 jobs runs in one Lua call. Earlier groups can succeed before a disconnect.
+Redis 8 stores reservations as individually expiring hash fields. Older Redis
+versions use one expiring key per reservation.
+
+When upgrading producers on Redis 8, stop all older producers for the namespace
+before enabling this version. The new version honors their existing reservations.
+Older producers cannot read the new reservations. Resume an older producer only
+after all hash-field reservations for the namespace have expired.
 
 `Worker#run` and `#drain` acknowledge a success and claim the next job in one
 Redis call. Only one job per worker holds a lease at a time. An `on_event`

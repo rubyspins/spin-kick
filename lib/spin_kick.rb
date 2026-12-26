@@ -231,6 +231,7 @@ module SpinKick
       local lease_ms = tonumber(ARGV[3])
       local tok_prefix = ARGV[4]
       if ARGV[5] and ack(ARGV[5], ARGV[6], k_active, k_tokens, k_jobs, k_meta, k_errors, KEYS[9]) == 0 then
+        if limit == 1 then return nil end
         return {}
       end
 
@@ -243,37 +244,40 @@ module SpinKick
         return tonumber(a) or 0, tonumber(m) or 5, tonumber(r) or now
       end
 
-      -- 1. Promote due delayed jobs into ready list (bounded by limit * 2)
-      local due_ids = redis.call('ZRANGEBYSCORE', k_delayed, '-inf', now, 'LIMIT', 0, limit * 2)
-      for i = 1, #due_ids do
-        local id = due_ids[i]
-        redis.call('ZREM', k_delayed, id)
-        redis.call('LPUSH', k_ready, id)
-      end
-
       local out = {}
+      -- A steady drain commonly has no scheduled jobs or other active leases
+      -- after the acknowledgement. Check both keys before running the scans.
+      if redis.call('EXISTS', k_delayed, k_active) > 0 then
+        -- 1. Promote due delayed jobs into ready list (bounded by limit * 2)
+        local due_ids = redis.call('ZRANGEBYSCORE', k_delayed, '-inf', now, 'LIMIT', 0, limit * 2)
+        for i = 1, #due_ids do
+          local id = due_ids[i]
+          redis.call('ZREM', k_delayed, id)
+          redis.call('LPUSH', k_ready, id)
+        end
 
-      -- 2. Reclaim expired active leases (or fail if max_attempts exhausted)
-      local expired = redis.call('ZRANGEBYSCORE', k_active, '-inf', now, 'LIMIT', 0, limit * 2)
-      for i = 1, #expired do
-        local id = expired[i]
-        local att, max_att, run_at = split_meta(redis.call('HGET', k_meta, id))
-        if att >= max_att then
-          redis.call('ZREM', k_active, id)
-          redis.call('HDEL', k_tokens, id)
-          redis.call('ZADD', k_failed, now, id)
-          redis.call('HSET', k_errors, id, 'lease expired after the last attempt\\nlease expired after the last attempt')
-        elseif (#out / 4) < limit then
-          att = att + 1
-          local tok = tok_prefix .. ':' .. id .. ':' .. att
-          redis.call('HSET', k_meta, id, att .. ':' .. max_att .. ':' .. run_at)
-          redis.call('HSET', k_tokens, id, tok)
-          redis.call('ZADD', k_active, now + lease_ms, id)
-          local blob = redis.call('HGET', k_jobs, id) or ''
-          out[#out + 1] = id
-          out[#out + 1] = tok
-          out[#out + 1] = tostring(att)
-          out[#out + 1] = blob
+        -- 2. Reclaim expired active leases (or fail if max_attempts exhausted)
+        local expired = redis.call('ZRANGEBYSCORE', k_active, '-inf', now, 'LIMIT', 0, limit * 2)
+        for i = 1, #expired do
+          local id = expired[i]
+          local att, max_att, run_at = split_meta(redis.call('HGET', k_meta, id))
+          if att >= max_att then
+            redis.call('ZREM', k_active, id)
+            redis.call('HDEL', k_tokens, id)
+            redis.call('ZADD', k_failed, now, id)
+            redis.call('HSET', k_errors, id, 'lease expired after the last attempt\\nlease expired after the last attempt')
+          elseif (#out / 4) < limit then
+            att = att + 1
+            local tok = tok_prefix .. ':' .. id .. ':' .. att
+            redis.call('HSET', k_meta, id, att .. ':' .. max_att .. ':' .. run_at)
+            redis.call('HSET', k_tokens, id, tok)
+            redis.call('ZADD', k_active, now + lease_ms, id)
+            local blob = redis.call('HGET', k_jobs, id) or ''
+            out[#out + 1] = id
+            out[#out + 1] = tok
+            out[#out + 1] = tostring(att)
+            out[#out + 1] = blob
+          end
         end
       end
 
@@ -295,6 +299,12 @@ module SpinKick
         out[#out + 1] = blob
       end
 
+      -- The single-job API reads the whole reply as one bulk string.
+      -- Only the first three separators are structural. The payload is binary.
+      if limit == 1 then
+        if #out == 0 then return nil end
+        return table.concat(out, '\\n')
+      end
       return out
     LUA
 
@@ -397,7 +407,8 @@ module SpinKick
       @serial = 0
       @scripts_loaded = false
       @sha_enq = ""
-      @sha_claim = ""
+      @claim_prefix = ""
+      @handoff_prefix = ""
       @sha_ack = ""
       @sha_fail = ""
       @sha_retry = ""
@@ -458,20 +469,30 @@ module SpinKick
     # Claims the next due job (promoting due delayed jobs and reclaiming expired leases)
     # with a unique fencing token, or returns nil when nothing is due.
     def claim(lease_ms)
-      batch = claim_batch(1, lease_ms)
-      batch.empty? ? nil : batch[0]
+      unpack_claim(fetch_job_rows(1, lease_ms, nil))
     end
 
     # Claims up to limit due jobs in one atomic Lua call.
     def claim_batch(limit, lease_ms)
       return [] if limit <= 0
-      fetch_jobs(limit, lease_ms, nil)
+      if limit == 1
+        job = claim(lease_ms)
+        return job.nil? ? [] : [job]
+      end
+      raw = fetch_job_rows(limit, lease_ms, nil)
+      jobs = []
+      i = 0
+      while i < raw.length
+        jobs << build_job(raw, i)
+        i += 4
+      end
+      jobs
     end
 
     # Acknowledge one success and lease at most one next job. Returns nil if
     # the token was stale (nothing claimed) or the queue has no due work.
     def finish_and_claim(job, lease_ms)
-      fetch_jobs(1, lease_ms, job)[0]
+      unpack_claim(fetch_job_rows(1, lease_ms, job))
     end
 
     # Acknowledges a claimed job if and only if its claim token still matches.
@@ -642,32 +663,41 @@ module SpinKick
 
     private
 
-    def fetch_jobs(limit, lease_ms, previous)
+    def fetch_job_rows(limit, lease_ms, previous)
       ensure_scripts
       now = @clock.now_ms
       @serial += 1
       prefix = "#{Process.pid}-#{now}-#{@serial}-#{rand(1_000_000_000)}"
       args = [limit.to_s, now.to_s, lease_ms.to_s, prefix]
-      unless previous.nil?
+      if previous.nil?
+        @redis.eval_with_prefix(@claim_prefix, CLAIM_LUA, args)
+      else
         args << previous.id
         args << previous.token
+        @redis.eval_with_prefix(@handoff_prefix, CLAIM_LUA, args)
       end
-      raw = @redis.eval_script(
-        @sha_claim, CLAIM_LUA,
-        [@k_ready, @k_delayed, @k_active, @k_failed, @k_tokens, @k_jobs, @k_meta, @k_errors, @k_done],
-        args
-      )
-      jobs = []
-      i = 0
-      while i < raw.length
-        id = raw[i].to_s
-        token = raw[i + 1].to_s
-        attempt = raw[i + 2].to_i
-        fields = Codec.unpack(raw[i + 3].to_s)
-        jobs << Job.new(id, fields[0].to_s, fields[1].to_s, fields[2].to_s, fields[3].to_i, attempt, token, fields[4])
-        i += 4
-      end
-      jobs
+    end
+
+    def unpack_claim(raw)
+      return nil if raw.nil?
+
+      id_end = raw.index("\n")
+      token_end = raw.index("\n", id_end + 1)
+      attempt_end = raw.index("\n", token_end + 1)
+      id = raw.byteslice(0, id_end)
+      token = raw.byteslice(id_end + 1, token_end - id_end - 1)
+      attempt = raw.byteslice(token_end + 1, attempt_end - token_end - 1)
+      blob = raw.byteslice(attempt_end + 1, raw.bytesize - attempt_end - 1)
+      decode_job(id, token, attempt.to_i, blob)
+    end
+
+    def build_job(raw, offset)
+      decode_job(raw[offset].to_s, raw[offset + 1].to_s, raw[offset + 2].to_i, raw[offset + 3].to_s)
+    end
+
+    def decode_job(id, token, attempt, blob)
+      fields = Codec.unpack(blob)
+      Job.new(id, fields[0].to_s, fields[1].to_s, fields[2].to_s, fields[3].to_i, attempt, token, fields[4])
     end
 
     # Pending jobs with the default retry policy need only the due time.
@@ -699,7 +729,9 @@ module SpinKick
         ["SCRIPT", "LOAD", DISMISS_LUA]
       ])
       @sha_enq = res[0].to_s
-      @sha_claim = res[1].to_s
+      claim_keys = [@k_ready, @k_delayed, @k_active, @k_failed, @k_tokens, @k_jobs, @k_meta, @k_errors, @k_done]
+      @claim_prefix = @redis.script_prefix(res[1].to_s, claim_keys, 4)
+      @handoff_prefix = @redis.script_prefix(res[1].to_s, claim_keys, 6)
       @sha_ack = res[2].to_s
       @sha_fail = res[3].to_s
       @sha_retry = res[4].to_s

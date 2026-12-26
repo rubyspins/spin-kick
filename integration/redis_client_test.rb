@@ -30,6 +30,15 @@ script = "return tonumber(ARGV[1]) + tonumber(ARGV[2])"
 sha = r.call("SCRIPT", "LOAD", script)
 check "eval_script cached", r.eval_script(sha, script, [], ["19", "23"]), 42
 
+# Reuse the fixed request bytes while serializing new binary arguments.
+binary_script = "return {KEYS[1],ARGV[1]}"
+binary_sha = r.call("SCRIPT", "LOAD", binary_script)
+header = r.script_prefix(binary_sha, ["#{prefix}:binary"], 1)
+check "prepared script request", r.eval_with_prefix(header, binary_script, ["a\x00"]), ["#{prefix}:binary", "a\x00"]
+reused = r.eval_with_prefix(header, binary_script, ["前\n"])
+check "prepared request can be reused", reused[0], "#{prefix}:binary"
+check "prepared request preserves UTF-8 bytes", reused[1].bytes, [229, 137, 141, 10]
+
 # Blocking read: immediate hit + timeout on empty
 r.call("LPUSH", "#{prefix}:ready", "job-1")
 moved = r.call("BLMOVE", "#{prefix}:ready", "#{prefix}:active", "RIGHT", "LEFT", "0.1")

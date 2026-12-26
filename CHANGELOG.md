@@ -9,6 +9,8 @@
   keyed deduplication (`dedupe_ttl_ms`), and exhausted failure retention.
 - `Worker#run` and `#drain` can finish a successful job and claim one more in a
   single round trip. `Queue#finish_and_claim` checks the previous lease token first.
+- Single-job claims reuse RESP request bytes and decode one bulk reply. Claims
+  skip delayed and lease scans when both sets are empty.
 - `enqueue_many` writes up to 500 jobs per Lua call. Redis 8 uses exact dedupe
   reservations with per-field expiry. Older Redis versions use expiring keys.
 - Jobs with the default retry policy defer separate attempt metadata until claim.

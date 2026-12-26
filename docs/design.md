@@ -6,6 +6,11 @@ The worker combines a fenced acknowledgement and one claim inside Lua. A token
 mismatch leaves the next job ready. If a reply is lost after execution, the
 next lease expires normally. Handlers still need idempotent side effects.
 
+Single-job claims reuse the encoded request header and return one binary-safe
+bulk response. The claim script checks delayed and active keys after the
+acknowledgement. It scans when either key exists, including during a drain.
+The Redis job, retry, and deduplication records use the same formats.
+
 Bulk writes reserve IDs once per chunk and add accepted IDs in FIFO order.
 Redis 8 first checks legacy reservation keys, then uses
 [`HSETEX FNX PX`](https://redis.io/docs/latest/commands/hsetex/) to reserve exact

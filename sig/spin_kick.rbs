@@ -60,6 +60,8 @@ module SpinKick
     def call: (*untyped args) -> untyped
     def call_array: (Array[untyped] args) -> untyped
     def pipeline: (Array[Array[untyped]] commands) -> Array[untyped]
+    def script_prefix: (String sha, Array[String] keys, Integer arg_count) -> String
+    def eval_with_prefix: (String prefix, String script, Array[String] args) -> untyped
     def eval_script: (String sha, String script, Array[String] keys, Array[String] args) -> untyped
   end
 

@@ -52,7 +52,8 @@ Older producers cannot read the new reservations. Resume an older producer only
 after all hash-field reservations for the namespace have expired.
 
 `Worker#run` and `#drain` acknowledge a success and claim the next job in one
-Redis call. Only one job per worker holds a lease at a time. An `on_event`
+Redis call. Single-job claims reuse the fixed request bytes and return a compact
+reply. Each worker leases at most one job at a time. An `on_event`
 callback keeps the two calls separate so it can stop the worker after a success.
 `work_once` never claims a second job.
 

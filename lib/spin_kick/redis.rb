@@ -172,9 +172,30 @@ module SpinKick
       end
     end
 
+    # Cache the parts of a hot script call that are identical across requests.
+    def script_prefix(sha, keys, arg_count)
+      header = ["EVALSHA", sha, keys.length.to_s] + keys
+      encode_arguments(+"*#{header.length + arg_count}\r\n", header)
+    end
+
+    def eval_with_prefix(prefix, script, args)
+      request = encode_arguments(prefix.dup, args)
+      write_request(request)
+    rescue CommandError => e
+      raise unless e.message.start_with?("NOSCRIPT")
+
+      call("SCRIPT", "LOAD", script)
+      write_request(request)
+    end
+
     def call_array(args)
+      write_request(encode_command(args))
+    end
+
+    private
+
+    def write_request(payload)
       ensure_connected
-      payload = encode_command(args)
       begin
         @sock.write(payload)
         read_reply
@@ -185,8 +206,6 @@ module SpinKick
         raise ConnectionError, "redis I/O error: #{e.message}"
       end
     end
-
-    private
 
     def ensure_connected
       raise ConnectionError, "redis client is closed" if @closed
@@ -205,7 +224,10 @@ module SpinKick
     end
 
     def encode_command(args)
-      out = +"*#{args.length}\r\n"
+      encode_arguments(+"*#{args.length}\r\n", args)
+    end
+
+    def encode_arguments(out, args)
       i = 0
       while i < args.length
         s = args[i].to_s

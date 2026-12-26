@@ -219,6 +219,27 @@ check "stop finishes current job only", stopping.drain(2), 1
 check "stop leaves next job ready", fast.counts[SpinKick::PENDING], 1
 check "stop leaves no lease", fast.counts[SpinKick::RUNNING], 0
 
+# Claiming through a ready backlog must still recover leases and promote due jobs.
+busy = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:busy")
+busy.enqueue("abandoned", "notify", "old")
+abandoned = busy.claim(20)
+busy.enqueue("first", "notify", "first")
+busy.enqueue("ready", "notify", "前\nafter\x00")
+current = busy.claim(1000)
+busy.enqueue("scheduled", "notify", "later", run_at_ms: clock.now_ms + 21)
+clock.advance(21)
+recovered_busy = busy.finish_and_claim(current, 1000)
+check "expired lease recovered ahead of ready work", recovered_busy.key, "abandoned"
+check "recovery advances attempt", recovered_busy.attempt, 2
+check "due job promoted while backlog existed", redis.call("ZCARD", "#{prefix}:busy:delayed"), 0
+check "busy stale completion rejected", busy.finish(abandoned), false
+ready_busy = busy.finish_and_claim(recovered_busy, 1000)
+check "packed reply preserves newline and binary payload", ready_busy.payload.bytes, [229, 137, 141, 10, 97, 102, 116, 101, 114, 0]
+scheduled_busy = busy.finish_and_claim(ready_busy, 1000)
+check "promoted job runs after ready work", scheduled_busy.key, "scheduled"
+check "last acknowledgement returns idle", busy.finish_and_claim(scheduled_busy, 1000).nil?, true
+check "busy dedupe still holds after completion", busy.enqueue("ready", "notify", "dup").nil?, true
+
 # A process can die after Redis finishes one job and leases the next.
 handoff = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:handoff")
 handoff.enqueue_many("notify", ["left", "right"], ["a", "b"])

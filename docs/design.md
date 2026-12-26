@@ -24,6 +24,22 @@ tries the remaining candidates individually. Older Redis uses `SET NX PX`. For t
 attempts, the due time is a sixth payload field until claim creates the metadata
 entry. Existing five-field jobs retain their separate metadata.
 
+## 500,000-job native pool benchmark
+
+Median drain throughput over three rounds on an 8-vCPU Vultr host with
+Redis 8.12.2 and AOF fsync every second. Workers and Redis shared four cores.
+
+| Workers per system | Native SpinKick jobs/s | Sidekiq OSS jobs/s |
+| ---: | ---: | ---: |
+| 1 | 14,607 | 16,753 |
+| 5 | 29,258 | 17,457 |
+
+All runs completed every job. SpinKick used one job per lease and default
+24-hour deduplication. In a separate kill test, five workers held five leases,
+three jobs stayed ready, and a replacement pool completed all eight. Redis
+rejected duplicate submissions after the crash and after completion.
+[Benchmark setup and raw results](https://github.com/rubyspins/benchmarks/pull/3)
+
 ## Native Spinel Redis Client Verification
 
 Before selecting a queue design, we verified a zero-dependency pure-Ruby RESP2 TCP client

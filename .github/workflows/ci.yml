@@ -16,6 +16,28 @@ env:
   SPINEL_RELEASE_TAG: "2026.12.22.1"
 
 jobs:
+  redis:
+    name: Redis ${{ matrix.redis }}
+    strategy:
+      matrix:
+        redis: ["7", "8"]
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:${{ matrix.redis }}
+        ports:
+          - 6379:6379
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - run: ruby integration/redis_client_test.rb
+      - run: ruby integration/redis_integration_test.rb
+      - run: ruby integration/pool_test.rb
+
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -73,6 +95,22 @@ jobs:
         run: |
           [ ! -x ./bin/compat-report-test ] || ./bin/compat-report-test
           ./bin/verify --index
+
+      - name: Run native Redis pool and crash recovery
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d)"
+          spinel --strict-require --rbs sig --strict-rbs -I lib integration/pool_test.rb -o "${test_dir}/pool-test"
+          redis_id="$(docker run --rm --detach --publish 127.0.0.1::6379 redis:8)"
+          trap 'docker stop "$redis_id" >/dev/null' EXIT
+          for _ in {1..30}; do
+            if docker exec "$redis_id" redis-cli ping >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          redis_address="$(docker port "$redis_id" 6379/tcp)"
+          SPINEL_WORKERS=4 "${test_dir}/pool-test" "redis://${redis_address}/0"
 
   upstream-master:
     name: Track upstream matz/spinel master (non-blocking)

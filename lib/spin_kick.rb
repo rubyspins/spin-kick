@@ -132,38 +132,56 @@ module SpinKick
   # Reliable Redis job queue using Lists + atomic Lua + active lease ZSET + fencing tokens.
   class Queue
     ENQUEUE_LUA = <<~LUA
-      local k_key = KEYS[1]
-      local k_seq = KEYS[2]
-      local k_jobs = KEYS[3]
-      local k_ready = KEYS[4]
-      local k_delayed = KEYS[5]
-      local k_wake = KEYS[6]
-      local k_meta = KEYS[7]
-      local blob = ARGV[1]
-      local now = tonumber(ARGV[2])
-      local due = tonumber(ARGV[3])
-      local max_att = ARGV[4]
-      local ttl = tonumber(ARGV[5])
-
-      local id = tostring(redis.call('INCR', k_seq))
-      if ttl > 0 then
-        local ok = redis.call('SET', k_key, id, 'NX', 'PX', ttl)
-        if not ok then return nil end
-      end
-      redis.call('HSET', k_jobs, id, blob)
-      redis.call('HSET', k_meta, id, '0:' .. max_att .. ':' .. tostring(due))
-      if due <= now then
-        redis.call('LPUSH', k_ready, id)
-        if redis.call('LLEN', k_wake) < 8 then
-          redis.call('LPUSH', k_wake, '1')
+      -- KEYS[7..] are dedupe keys. Reserve sequential IDs, including gaps
+      -- for duplicates, and write the accepted jobs in FIFO order.
+      local n = #KEYS - 6
+      local last = redis.call('INCRBY', KEYS[1], n)
+      local immediate = tonumber(ARGV[1]) <= tonumber(ARGV[2])
+      local ttl = tonumber(ARGV[3])
+      local jobs, ids, metadata = {}, {}, {}
+      for i = 1, n do
+        local id = tostring(last - n + i)
+        if ttl <= 0 or redis.call('SET', KEYS[6+i], id, 'NX', 'PX', ttl) then
+          jobs[#jobs+1] = id
+          jobs[#jobs+1] = ARGV[4+i]
+          ids[#ids+1] = id
+          if ARGV[4] ~= '5' then
+            metadata[#metadata+1] = id
+            metadata[#metadata+1] = '0:' .. ARGV[4] .. ':' .. ARGV[1]
+          end
         end
-      else
-        redis.call('ZADD', k_delayed, due, id)
       end
-      return id
+      if #ids > 0 then
+        redis.call('HSET', KEYS[2], unpack(jobs))
+        if #metadata > 0 then redis.call('HSET', KEYS[3], unpack(metadata)) end
+        if immediate then
+          redis.call('LPUSH', KEYS[4], unpack(ids))
+          for i = 1, math.min(#ids, 8 - redis.call('LLEN', KEYS[6])) do
+            redis.call('LPUSH', KEYS[6], '1')
+          end
+        else
+          for i = 1, #ids do redis.call('ZADD', KEYS[5], ARGV[1], ids[i]) end
+        end
+      end
+      if n == 1 then return ids[1] end
+      return #ids
     LUA
 
-    CLAIM_LUA = <<~LUA
+    ACK_FUNCTION = <<~LUA
+      local function ack(id, tok, active, tokens, jobs, meta, errors, done)
+        if redis.call('HGET', tokens, id) ~= tok then return 0 end
+        redis.call('ZREM', active, id)
+        redis.call('HDEL', tokens, id)
+        redis.call('HDEL', jobs, id)
+        redis.call('HDEL', meta, id)
+        redis.call('HDEL', errors, id)
+        redis.call('INCR', done)
+        return 1
+      end
+    LUA
+
+    ACK_LUA = ACK_FUNCTION + "return ack(ARGV[1], ARGV[2], unpack(KEYS))"
+    CLAIM_LUA = ACK_FUNCTION + <<~LUA
       local k_ready = KEYS[1]
       local k_delayed = KEYS[2]
       local k_active = KEYS[3]
@@ -176,9 +194,15 @@ module SpinKick
       local now = tonumber(ARGV[2])
       local lease_ms = tonumber(ARGV[3])
       local tok_prefix = ARGV[4]
+      if ARGV[5] and ack(ARGV[5], ARGV[6], k_active, k_tokens, k_jobs, k_meta, k_errors, KEYS[9]) == 0 then
+        return {}
+      end
 
-      local function split_meta(raw)
-        if not raw then return 0, 5, now end
+      local function split_meta(raw, blob)
+        if not raw then
+          local due = blob and string.match(blob, ":(%d+)$", -22)
+          return 0, 5, tonumber(due) or now
+        end
         local a, m, r = string.match(raw, "^(%d+):(%d+):(%d+)$")
         return tonumber(a) or 0, tonumber(m) or 5, tonumber(r) or now
       end
@@ -222,13 +246,13 @@ module SpinKick
       for i = 1, rem do
         local id = redis.call('RPOP', k_ready)
         if not id then break end
-        local att, max_att, run_at = split_meta(redis.call('HGET', k_meta, id))
+        local blob = redis.call('HGET', k_jobs, id) or ''
+        local att, max_att, run_at = split_meta(redis.call('HGET', k_meta, id), blob)
         att = att + 1
         local tok = tok_prefix .. ':' .. id .. ':' .. att
         redis.call('HSET', k_meta, id, att .. ':' .. max_att .. ':' .. run_at)
         redis.call('HSET', k_tokens, id, tok)
         redis.call('ZADD', k_active, now + lease_ms, id)
-        local blob = redis.call('HGET', k_jobs, id) or ''
         out[#out + 1] = id
         out[#out + 1] = tok
         out[#out + 1] = tostring(att)
@@ -236,27 +260,6 @@ module SpinKick
       end
 
       return out
-    LUA
-
-    ACK_LUA = <<~LUA
-      local k_active = KEYS[1]
-      local k_tokens = KEYS[2]
-      local k_jobs = KEYS[3]
-      local k_meta = KEYS[4]
-      local k_errors = KEYS[5]
-      local k_done = KEYS[6]
-      local id = ARGV[1]
-      local tok = ARGV[2]
-      if redis.call('HGET', k_tokens, id) ~= tok then
-        return 0
-      end
-      redis.call('ZREM', k_active, id)
-      redis.call('HDEL', k_tokens, id)
-      redis.call('HDEL', k_jobs, id)
-      redis.call('HDEL', k_meta, id)
-      redis.call('HDEL', k_errors, id)
-      redis.call('INCR', k_done)
-      return 1
     LUA
 
     FAIL_LUA = <<~LUA
@@ -385,15 +388,10 @@ module SpinKick
       now = @clock.now_ms
       due = run_at_ms.nil? ? now : run_at_ms
       ttl = dedupe_ttl_ms.nil? ? @dedupe_ttl_ms : dedupe_ttl_ms
-      blob = Codec.pack([key, handler, payload, version.to_s, correlation_id])
-      @redis.eval_script(
-        @sha_enq, ENQUEUE_LUA,
-        ["#{@namespace}:k:#{key}", @k_seq, @k_jobs, @k_ready, @k_delayed, @k_wake, @k_meta],
-        [blob, now.to_s, due.to_s, max_attempts.to_s, ttl.to_s]
-      )
+      enqueue_chunk(handler, [key], [payload], 0, 1, version, correlation_id, due, now, max_attempts, ttl)
     end
 
-    # Enqueues many jobs in pipelined batches, skipping duplicate keys. Returns how many were added.
+    # Bound each Lua call to 250 jobs and return the number accepted.
     def enqueue_many(handler, keys, payloads, version: 1, run_at_ms: nil, max_attempts: 5,
                      correlation_id: nil, dedupe_ttl_ms: nil)
       raise ArgumentError, "#{keys.length} keys but #{payloads.length} payloads" if keys.length != payloads.length
@@ -404,28 +402,15 @@ module SpinKick
       due = run_at_ms.nil? ? now : run_at_ms
       ttl = dedupe_ttl_ms.nil? ? @dedupe_ttl_ms : dedupe_ttl_ms
       added = 0
-      batch = 250
       i = 0
       while i < keys.length
-        stop = i + batch
+        stop = i + 250
         stop = keys.length if stop > keys.length
-        cmds = []
-        j = i
-        while j < stop
-          k = keys[j]
-          blob = Codec.pack([k, handler, payloads[j], version.to_s, correlation_id])
-          cmds << [
-            "EVALSHA", @sha_enq, "7",
-            "#{@namespace}:k:#{k}", @k_seq, @k_jobs, @k_ready, @k_delayed, @k_wake, @k_meta,
-            blob, now.to_s, due.to_s, max_attempts.to_s, ttl.to_s
-          ]
-          j += 1
-        end
-        replies = @redis.pipeline(cmds)
-        r_idx = 0
-        while r_idx < replies.length
-          added += 1 unless replies[r_idx].nil?
-          r_idx += 1
+        reply = enqueue_chunk(handler, keys, payloads, i, stop, version, correlation_id, due, now, max_attempts, ttl)
+        if stop == i + 1
+          added += 1 unless reply.nil?
+        else
+          added += reply.to_i
         end
         i = stop
       end
@@ -442,26 +427,13 @@ module SpinKick
     # Claims up to limit due jobs in one atomic Lua call.
     def claim_batch(limit, lease_ms)
       return [] if limit <= 0
-      ensure_scripts
-      now = @clock.now_ms
-      @serial += 1
-      prefix = "#{Process.pid}-#{now}-#{@serial}-#{rand(1_000_000_000)}"
-      raw = @redis.eval_script(
-        @sha_claim, CLAIM_LUA,
-        [@k_ready, @k_delayed, @k_active, @k_failed, @k_tokens, @k_jobs, @k_meta, @k_errors],
-        [limit.to_s, now.to_s, lease_ms.to_s, prefix]
-      )
-      jobs = []
-      i = 0
-      while i < raw.length
-        id = raw[i].to_s
-        token = raw[i + 1].to_s
-        attempt = raw[i + 2].to_i
-        fields = Codec.unpack(raw[i + 3].to_s)
-        jobs << Job.new(id, fields[0].to_s, fields[1].to_s, fields[2].to_s, fields[3].to_i, attempt, token, fields[4])
-        i += 4
-      end
-      jobs
+      fetch_jobs(limit, lease_ms, nil)
+    end
+
+    # Acknowledge one success and lease at most one next job. Returns nil if
+    # the token was stale (nothing claimed) or the queue has no due work.
+    def finish_and_claim(job, lease_ms)
+      fetch_jobs(1, lease_ms, job)[0]
     end
 
     # Acknowledges a claimed job if and only if its claim token still matches.
@@ -632,6 +604,52 @@ module SpinKick
 
     private
 
+    def fetch_jobs(limit, lease_ms, previous)
+      ensure_scripts
+      now = @clock.now_ms
+      @serial += 1
+      prefix = "#{Process.pid}-#{now}-#{@serial}-#{rand(1_000_000_000)}"
+      args = [limit.to_s, now.to_s, lease_ms.to_s, prefix]
+      unless previous.nil?
+        args << previous.id
+        args << previous.token
+      end
+      raw = @redis.eval_script(
+        @sha_claim, CLAIM_LUA,
+        [@k_ready, @k_delayed, @k_active, @k_failed, @k_tokens, @k_jobs, @k_meta, @k_errors, @k_done],
+        args
+      )
+      jobs = []
+      i = 0
+      while i < raw.length
+        id = raw[i].to_s
+        token = raw[i + 1].to_s
+        attempt = raw[i + 2].to_i
+        fields = Codec.unpack(raw[i + 3].to_s)
+        jobs << Job.new(id, fields[0].to_s, fields[1].to_s, fields[2].to_s, fields[3].to_i, attempt, token, fields[4])
+        i += 4
+      end
+      jobs
+    end
+
+    # Pending jobs with the default retry policy need only the due time.
+    # Append it as an optional sixth field. Older readers ignore extra fields.
+    def enqueue_chunk(handler, keys, payloads, i, stop, version, correlation_id, due, now, max_attempts, ttl)
+      names = [@k_seq, @k_jobs, @k_meta, @k_ready, @k_delayed, @k_wake]
+      args = [due.to_s, now.to_s, ttl.to_s, max_attempts.to_s]
+      middle = Codec.pack([handler])
+      tail = Codec.pack([version.to_s, correlation_id])
+      tail << Codec.pack([due.to_s]) if max_attempts.to_s == "5"
+      while i < stop
+        key = keys[i]
+        payload = payloads[i]
+        names << "#{@namespace}:k:#{key}"
+        args << "#{key.bytesize}:#{key}#{middle}#{payload.bytesize}:#{payload}#{tail}"
+        i += 1
+      end
+      @redis.eval_script(@sha_enq, ENQUEUE_LUA, names, args)
+    end
+
     def ensure_scripts
       return if @scripts_loaded
       res = @redis.pipeline([
@@ -657,7 +675,7 @@ module SpinKick
       meta_parts = (meta_raw || "0:5:0").to_s.split(":")
       attempts = meta_parts[0].to_i
       max_att = meta_parts[1].to_i
-      run_at = meta_parts[2].to_i
+      run_at = meta_raw.nil? ? fields[5].to_s.to_i : meta_parts[2].to_i
       err_kind = nil
       err_msg = nil
       unless err_raw.nil?
@@ -703,17 +721,31 @@ module SpinKick
         return :idle
       end
       return :idle if job.nil?
-      execute_job(job)
+      outcome = perform_job(job)
+      outcome == :performed ? acknowledge(job) : outcome
     end
 
     # Runs up to limit due jobs, stopping on :idle. Returns how many ran.
     def drain(limit = 10)
+      return 0 if limit <= 0 || @stopping
       ran = 0
-      limit.times do
-        outcome = work_once
-        break if outcome == :idle
+      job = @queue.claim(@lease_ms)
+      until job.nil?
         ran += 1
+        outcome = perform_job(job)
+        if outcome == :performed
+          if ran < limit && !@stopping && @on_event.nil?
+            job = @queue.finish_and_claim(job, @lease_ms)
+            next
+          end
+          acknowledge(job)
+        end
+        break if ran >= limit || @stopping
+        job = @queue.claim(@lease_ms)
       end
+      ran
+    rescue ConnectionError
+      reconnect_quietly
       ran
     end
 
@@ -723,8 +755,7 @@ module SpinKick
     def run(trap_term: true)
       Signal.trap("TERM") { @stopping = true } if trap_term
       until @stopping
-        outcome = work_once
-        next unless outcome == :idle
+        next if drain(1000) > 0
         break if @stopping
         slice = @poll_ms < 200 ? @poll_ms : 200
         begin
@@ -741,7 +772,7 @@ module SpinKick
 
     private
 
-    def execute_job(job)
+    def perform_job(job)
       emit_event("start", job, "")
       handler = @registry[job.handler]
       if handler.nil?
@@ -757,6 +788,10 @@ module SpinKick
       rescue StandardError => e
         return settle_failure(job, "#{e.class.name}: #{e.message}", e.class.name, false, 0)
       end
+      :performed
+    end
+
+    def acknowledge(job)
       begin
         finished = @queue.finish(job)
         outcome = finished ? :done : :stale

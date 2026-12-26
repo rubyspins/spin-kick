@@ -1,5 +1,16 @@
 # SpinKick Redis Design Decision
 
+## Queue operations
+
+The worker combines a fenced acknowledgement and one claim inside Lua. A token
+mismatch leaves the next job ready. If a reply is lost after execution, the
+next lease expires normally. Handlers still need idempotent side effects.
+
+Bulk writes reserve IDs once per chunk. Redis checks each dedupe key with
+`SET NX PX` before adding accepted IDs in FIFO order. For the default five
+attempts, the due time is a sixth payload field until claim creates the metadata
+entry. Existing five-field jobs retain their separate metadata.
+
 ## Native Spinel Redis Client Verification
 
 Before selecting a queue design, we verified a zero-dependency pure-Ruby RESP2 TCP client

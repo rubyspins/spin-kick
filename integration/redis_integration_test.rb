@@ -137,6 +137,96 @@ fin = q.finish_many(batch)
 check "finish_many all true", fin.all?, true
 check "drain finishes remaining 2", worker.drain(10), 2
 
+# Compact pending metadata, old records, bounded bulk calls and fused claims.
+fast = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:fast")
+due = clock.now_ms + 300
+delayed = fast.enqueue("delayed", "notify", "x", run_at_ms: due)
+check "pending due time", fast.info(delayed).run_at, due
+check "delayed stays pending", fast.claim(100).nil?, true
+clock.advance(300)
+first = fast.claim(100)
+check "running due time", fast.info(delayed).run_at, due
+check "running max attempts", fast.info(delayed).max_attempts, 5
+clock.advance(101)
+replacement = fast.claim(100)
+fast.enqueue("next", "notify", "x")
+check "stale fused finish claims nothing", fast.finish_and_claim(first, 100).nil?, true
+check "newer lease kept", fast.counts[SpinKick::RUNNING], 1
+next_job = fast.finish_and_claim(replacement, 100)
+check "fused claim next", next_job.key, "next"
+check "fused ack counted once", fast.counts[SpinKick::DONE], 1
+clock.advance(101)
+rescued = fast.claim(1000)
+check "lost fused reply recoverable", rescued.attempt, 2
+check "old fused token fenced", fast.finish(next_job), false
+fast.finish(rescued)
+
+keys = []
+values = []
+250.times do |i|
+  keys << "key-#{i}"
+  values << "data-#{i}"
+end
+keys << "key-0"
+values << "ignored"
+check "duplicate in final one-item chunk", fast.enqueue_many("notify", keys, values), 250
+fast_worker = SpinKick::Worker.new(fast, reg)
+check "drain respects limit", fast_worker.drain(249), 249
+check "no extra lease at limit", fast.counts[SpinKick::RUNNING], 0
+last = fast.claim(500)
+check "FIFO across bulk", last.key, "key-249"
+fast.finish(last)
+check "duplicate within a chunk", fast.enqueue_many("notify", ["x", "x"], ["日\x00", "ignored"], max_attempts: 1, correlation_id: "req.2"), 1
+single = fast.claim(10)
+check "binary byte length", single.payload.bytesize, 4
+check "bulk correlation", single.correlation_id, "req.2"
+check "bulk custom attempts", fast.record_failure(single, "fail"), SpinKick::FAILED
+check "disabled dedupe", fast.enqueue_many("notify", ["y", "y"], ["1", "2"], dedupe_ttl_ms: 0), 2
+check "fused drain until empty", fast_worker.drain(10), 2
+check "done after empty fused claim", fast.counts[SpinKick::DONE], 254
+
+class StopHandler
+  def initialize(worker) = @worker = worker
+  def perform(_job) = @worker.stop
+end
+stop_registry = SpinKick::Registry.new
+stopping = SpinKick::Worker.new(fast, stop_registry)
+stop_registry.register("stop", StopHandler.new(stopping))
+fast.enqueue_many("stop", ["stop-1", "stop-2"], ["", ""])
+check "stop finishes current job only", stopping.drain(2), 1
+check "stop leaves next job ready", fast.counts[SpinKick::PENDING], 1
+check "stop leaves no lease", fast.counts[SpinKick::RUNNING], 0
+
+# A process can die after Redis finishes one job and leases the next.
+handoff = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:handoff")
+handoff.enqueue_many("notify", ["left", "right"], ["a", "b"])
+pid = fork do
+  child = SpinKick::Queue.new(SpinKick.connect(url), clock, namespace: "#{prefix}:handoff")
+  left = child.claim(500)
+  right = child.finish_and_claim(left, 500)
+  exit!(2) unless right.key == "right"
+  Process.kill("KILL", Process.pid)
+  exit!(3)
+end
+_, status = Process.wait2(pid)
+check "worker killed during handoff", status.termsig, 9
+check "previous job stays done", handoff.counts[SpinKick::DONE], 1
+check "next lease held", handoff.claim(500).nil?, true
+clock.advance(501)
+right = handoff.claim(500)
+check "only the abandoned job retries", "#{right.key}:#{right.attempt}", "right:2"
+check "reclaimed job finishes", handoff.finish(right), true
+
+# Read a pending record written by the previous release candidate.
+legacy = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:legacy")
+redis.call("HSET", "#{prefix}:legacy:jobs", "1", SpinKick::Codec.pack(["old", "notify", "payload", "1", nil]))
+redis.call("HSET", "#{prefix}:legacy:meta", "1", "0:5:12345")
+redis.call("LPUSH", "#{prefix}:legacy:ready", "1")
+check "legacy due time", legacy.info("1").run_at, 12345
+old = legacy.claim(500)
+check "legacy payload", old.payload, "payload"
+check "legacy job finishes", legacy.finish(old), true
+
 # 9. Lost connection during ack recovers cleanly without losing job
 q.enqueue("drop-1", "notify", "after-drop", max_attempts: 3)
 dropped_job = q.claim(1000)

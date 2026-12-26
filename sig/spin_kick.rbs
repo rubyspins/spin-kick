@@ -124,6 +124,7 @@ module SpinKick
   class Queue
     ENQUEUE_LUA: String
     CLAIM_LUA: String
+    ACK_FUNCTION: String
     ACK_LUA: String
     FAIL_LUA: String
     RETRY_FAILED_LUA: String
@@ -142,6 +143,7 @@ module SpinKick
                        ?dedupe_ttl_ms: Integer?) -> Integer
     def claim: (Integer lease_ms) -> Job?
     def claim_batch: (Integer limit, Integer lease_ms) -> Array[Job]
+    def finish_and_claim: (Job job, Integer lease_ms) -> Job?
     def finish: (Job job) -> bool
     def finish_many: (Array[Job] jobs) -> Array[bool]
     def record_failure: (Job job, String message, ?permanent: bool, ?delay_ms: Integer, ?kind: String?) -> (String | false)

@@ -38,6 +38,21 @@ pool.run # until SIGTERM
 See [`examples/shared_handler.rb`](examples/shared_handler.rb) for a single handler class
 running unchanged on both `spin-jobs` and `spin-kick`.
 
+## Throughput
+
+`jobs.enqueue_many("notify", keys, payloads)` returns the number accepted.
+Keys and payloads must be parallel arrays of strings. Each group of up to 250
+jobs runs in one Lua call. Earlier groups can succeed before a disconnect.
+
+`Worker#run` and `#drain` acknowledge a success and claim the next job in one
+Redis call. Only one job per worker holds a lease at a time. An `on_event`
+callback keeps the two calls separate so it can stop the worker after a success.
+`work_once` never claims a second job.
+
+For custom loops, `queue.finish_and_claim(job, lease_ms)` returns the next job
+or nil if there is no due work or the old token was stale. Use `finish` when
+you need the acknowledgement result separately.
+
 ## Guarantees and limits
 
 - **Connection.** Use `redis://` on a trusted network. The built-in client supports the

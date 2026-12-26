@@ -9,6 +9,7 @@ ok   codec counts bytes after multibyte fields: true
 ok   valid correlation_id: true
 ok   rejects blank correlation_id: false
 ok   rejects newline correlation_id: false
+ok   rejects unsupported Redis URLs: 4
 ok   parse_url host: 127.0.0.1
 ok   parse_url port: 6380
 ok   parse_url db: 2

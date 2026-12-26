@@ -3,7 +3,7 @@
 ## 0.1.0 (Unreleased)
 
 - Zero-dependency RESP2 `SpinKick::RedisClient` verified on CRuby and Spinel native
-  (TCP, pipelining, `EVALSHA`, blocking reads, reconnect, graceful close).
+  (TCP, pipelining, `EVALSHA`, blocking reads, reconnect, graceful close). Unsupported TLS and named ACL URLs raise before connecting.
 - Reliable at-least-once `SpinKick::Queue` and `SpinKick::Worker` using Redis Lists,
   atomic Lua scripts, active lease ZSET, fencing claim tokens, bounded exponential backoff,
   keyed deduplication (`dedupe_ttl_ms`), and exhausted failure retention.

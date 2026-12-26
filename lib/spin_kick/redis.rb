@@ -25,6 +25,9 @@ module SpinKick
 
     def self.parse_url(url)
       s = url.to_s
+      if s.include?("://") && !s.start_with?("redis://")
+        raise ArgumentError, "SpinKick only supports plain redis:// connections"
+      end
       s = s[8..-1] if s.start_with?("redis://")
       password = nil
       at = s.index("@")
@@ -32,13 +35,19 @@ module SpinKick
         userinfo = s[0...at]
         s = s[(at + 1)..-1]
         colon = userinfo.index(":")
+        if !colon.nil? && colon > 0 && userinfo[0...colon] != "default"
+          raise ArgumentError, "named Redis ACL users are not supported"
+        end
         password = colon.nil? ? userinfo : userinfo[(colon + 1)..-1]
       end
       db = 0
       slash = s.index("/")
       unless slash.nil?
         db_str = s[(slash + 1)..-1]
-        db = db_str.to_i unless db_str.empty?
+        unless db_str.empty?
+          db = db_str.to_i
+          raise ArgumentError, "invalid Redis database" if db < 0 || db.to_s != db_str
+        end
         s = s[0...slash]
       end
       host = "127.0.0.1"
@@ -50,7 +59,8 @@ module SpinKick
         h = s[0...colon]
         p_str = s[(colon + 1)..-1]
         host = h unless h.empty?
-        port = p_str.to_i unless p_str.empty?
+        port = p_str.to_i
+        raise ArgumentError, "invalid Redis port" if port < 1 || port > 65535 || port.to_s != p_str
       end
       [host, port, db, password]
     end

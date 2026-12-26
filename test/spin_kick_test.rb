@@ -30,6 +30,17 @@ check "valid correlation_id", SpinKick.valid_correlation_id?("req-42_a.b:1"), tr
 check "rejects blank correlation_id", SpinKick.valid_correlation_id?(""), false
 check "rejects newline correlation_id", SpinKick.valid_correlation_id?("a\nb"), false
 
+# Never downgrade TLS or silently select a different database or user.
+invalid_urls = 0
+["rediss://:secret@localhost/0", "redis://localhost/typo", "redis://other:secret@localhost", "redis://localhost:0"].each do |url|
+  begin
+    SpinKick::RedisClient.parse_url(url)
+  rescue ArgumentError
+    invalid_urls += 1
+  end
+end
+check "rejects unsupported Redis URLs", invalid_urls, 4
+
 # URL parsing
 parsed = SpinKick::RedisClient.parse_url("redis://:secret@127.0.0.1:6380/2")
 check "parse_url host", parsed[0], "127.0.0.1"

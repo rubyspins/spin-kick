@@ -40,6 +40,8 @@ running unchanged on both `spin-jobs` and `spin-kick`.
 
 ## Guarantees and limits
 
+- **Connection.** Use `redis://` on a trusted network. The built-in client supports the
+  default Redis user only. It rejects `rediss://` because it does not implement TLS.
 - **At-least-once delivery by default.** Claiming atomically moves a job to an active lease
   ZSET with a unique fencing token (`EVALSHA`). If a worker dies or outlives `lease_ms`
   (default 60 s), another worker automatically reclaims it (both under load and when idle).

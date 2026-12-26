@@ -1,23 +1,174 @@
-# Public signatures of SpinKick, written by hand, and shipped in the gem.
-#
-# They describe what the code does, not what we would like it to do: a Spinel build with
-# `--rbs sig` trusts them and emits native code from them, so a wrong signature here is a
-# wrong program there. Keep them in step with lib/: bin/verify validates them with
-# `rbs -I sig validate` and builds the parity test with them under `--strict-rbs` and
-# `-DSP_RBS_CHECK`.
-#
-# A parameter the code checks itself stays typed for its callers, and the check stays in
-# the code: label still raises ArgumentError for nil, which every signed slot accepts.
+# Public signatures of SpinKick, written by hand and shipped in the gem.
 module SpinKick
   VERSION: String
+  CORRELATION_ID_MAX_BYTES: Integer
+  PENDING: String
+  RUNNING: String
+  DONE: String
+  FAILED: String
+  DEFAULT_DEDUPE_TTL_MS: Integer
 
-  # How many times the library body has run (1 once loaded, whatever the require order).
+  interface _Clock
+    def now_ms: () -> Integer
+  end
+
+  interface _Handler
+    def perform: (Job job) -> untyped
+  end
+
+  interface _EventSink
+    def call: (String event, Job job, String detail) -> untyped
+  end
+
   def self.init_count: () -> Integer
+  def self.connect: (?String url) -> RedisClient
+  def self.valid_correlation_id?: (untyped value) -> bool
 
-  # The name trimmed and upcased, with "!". Raises ArgumentError for nil or a blank name.
-  def self.label: (String name) -> String
+  module Codec
+    def self.pack: (Array[String?] fields) -> String
+    def self.unpack: (String blob) -> Array[String?]
+  end
 
-  # The non-empty tags, trimmed, joined with separator. nil tags are skipped. Raises
-  # ArgumentError unless tags is an Array.
-  def self.join_tags: (Array[untyped] tags, ?String separator) -> String
+  class Error < StandardError
+  end
+
+  class ConnectionError < Error
+  end
+
+  class CommandError < Error
+  end
+
+  class Permanent < StandardError
+  end
+
+  class RetryLater < StandardError
+    attr_reader delay_ms: Integer
+    def initialize: (String message, Integer delay_ms) -> void
+  end
+
+  class RedisClient
+    attr_reader host: String
+    attr_reader port: Integer
+    attr_reader db: Integer
+
+    def self.parse_url: (String url) -> Array[untyped]
+    def initialize: (?String url, ?host: String?, ?port: Integer?, ?db: Integer?, ?password: String?) -> void
+    def connected?: () -> bool
+    def connect: () -> self
+    def reconnect!: () -> self
+    def close: () -> nil
+    def call: (*untyped args) -> untyped
+    def call_array: (Array[untyped] args) -> untyped
+    def pipeline: (Array[Array[untyped]] commands) -> Array[untyped]
+    def eval_script: (String sha, String script, Array[String] keys, Array[String] args) -> untyped
+  end
+
+  class SystemClock
+    def now_ms: () -> Integer
+  end
+
+  class ManualClock
+    @now: Integer
+    def initialize: (Integer now_ms) -> void
+    def now_ms: () -> Integer
+    def advance: (Integer ms) -> Integer
+  end
+
+  class Backoff
+    @base: Integer
+    @cap: Integer
+    def initialize: (?Integer base_ms, ?Integer cap_ms) -> void
+    def delay_ms: (Integer attempt) -> Integer
+  end
+
+  class Job
+    attr_reader id: String
+    attr_reader key: String
+    attr_reader handler: String
+    attr_reader payload: String
+    attr_reader version: Integer
+    attr_reader attempt: Integer
+    attr_reader token: String
+    attr_reader correlation_id: String?
+    attr_reader attempt_id: String
+
+    def initialize: (String id, String key, String handler, String payload, Integer version, Integer attempt,
+                     String token, ?String? correlation_id) -> void
+  end
+
+  class Info
+    attr_reader id: String
+    attr_reader key: String
+    attr_reader handler: String
+    attr_reader state: String
+    attr_reader attempts: Integer
+    attr_reader max_attempts: Integer
+    attr_reader run_at: Integer
+    attr_reader last_error: String?
+    attr_reader payload: String
+    attr_reader correlation_id: String?
+
+    def initialize: (String id, String key, String handler, String state, Integer attempts, Integer max_attempts,
+                     Integer run_at, String? last_error, String? last_error_kind, String payload,
+                     String? correlation_id, bool reveal) -> void
+    def to_s: () -> String
+  end
+
+  class Registry
+    def initialize: () -> void
+    def register: (String name, _Handler handler) -> self
+    def []: (String name) -> _Handler?
+    def names: () -> Array[String]
+  end
+
+  class Queue
+    ENQUEUE_LUA: String
+    CLAIM_LUA: String
+    ACK_LUA: String
+    FAIL_LUA: String
+    RETRY_FAILED_LUA: String
+    DISMISS_LUA: String
+
+    attr_reader clock: _Clock
+    attr_reader namespace: String
+    attr_reader dedupe_ttl_ms: Integer
+    attr_reader redis: RedisClient
+
+    def initialize: (RedisClient redis, ?_Clock clock, ?Backoff backoff, ?namespace: String, ?dedupe_ttl_ms: Integer) -> void
+    def enqueue: (String key, String handler, String payload, ?version: Integer, ?run_at_ms: Integer?,
+                  ?max_attempts: Integer, ?correlation_id: String?, ?dedupe_ttl_ms: Integer?) -> String?
+    def enqueue_many: (String handler, Array[String] keys, Array[String] payloads, ?version: Integer,
+                       ?run_at_ms: Integer?, ?max_attempts: Integer, ?correlation_id: String?,
+                       ?dedupe_ttl_ms: Integer?) -> Integer
+    def claim: (Integer lease_ms) -> Job?
+    def claim_batch: (Integer limit, Integer lease_ms) -> Array[Job]
+    def finish: (Job job) -> bool
+    def finish_many: (Array[Job] jobs) -> Array[bool]
+    def record_failure: (Job job, String message, ?permanent: bool, ?delay_ms: Integer, ?kind: String?) -> (String | false)
+    def retry_failed: (String id) -> bool
+    def dismiss: (String id, ?String _note) -> bool
+    def info: (String id, ?reveal: bool) -> Info?
+    def list: (String state, ?Integer limit, ?reveal: bool) -> Array[Info]
+    def counts: () -> Hash[untyped, untyped]
+    def wait_for_work: (Integer timeout_ms) -> bool
+    def reset_scripts!: () -> bool
+  end
+
+  class Worker
+    def initialize: (Queue queue, Registry registry, ?lease_ms: Integer, ?poll_ms: Integer, ?on_event: _EventSink?) -> void
+    def work_once: () -> Symbol
+    def drain: (?Integer limit) -> Integer
+    def run: (?trap_term: bool) -> nil
+    def stop: () -> bool
+  end
+
+  class Pool
+    attr_reader concurrency: Integer
+    def initialize: (String url, Registry registry, ?concurrency: Integer, ?namespace: String, ?clock: _Clock,
+                     ?backoff: Backoff, ?lease_ms: Integer, ?poll_ms: Integer, ?dedupe_ttl_ms: Integer,
+                     ?on_event: _EventSink?) -> void
+    def run: (?trap_term: bool) -> nil
+    def drain: (?Integer limit, ?batch_size: Integer) -> Integer
+    def stop: () -> bool
+  end
 end

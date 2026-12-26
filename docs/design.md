@@ -11,7 +11,7 @@ on both CRuby 4.0.10 and Spinel native (`2026.12.22.1`, `--strict-require`):
 - Blocking reads (`BLMOVE` / `BLPOP` immediate wake-up and clean timeout): passed on both runtimes.
 - Disconnect detection (`CLIENT KILL`) and `reconnect!`: passed on both runtimes.
 - Graceful `close` / shutdown: passed on both runtimes.
-- Output parity: CRuby and native Spinel outputs matched byte for byte (`test/redis_client_test.rb`).
+- Output parity: CRuby and native Spinel outputs matched byte for byte (`integration/redis_client_test.rb`).
 
 ## Lists vs. Streams Comparison
 
@@ -26,12 +26,12 @@ Both designs were tested behind `bench/design_comparison.rb` against Redis 8.12.
 | Spinel native enqueue (pipelined) | 89,287–111,284 j/s | 144,159 j/s |
 | Redis peak memory delta (5,000 jobs) | 803–872 KB | 676–753 KB |
 | Stale ack rejected after lease takeover | Yes (single atomic Lua check) | Yes only with extra external token Hash + extra round-trip per entry |
-| Lost connection during ack recovered | Yes (zero missing) | Yes (zero missing) |
+| Disconnect before acknowledgement | Recovered | Not tested |
 | Idle recovery (no new enqueues) | Yes (`ZRANGEBYSCORE active -inf now`) | Yes (`XAUTOCLAIM`) |
 
 ## Selection: Design A (Lists + Atomic Lua + Active Lease ZSET)
 
-We selected **Design A** and rejected **Design B (Redis Streams)** for four concrete reasons:
+We selected **Design A** and rejected **Design B (Redis Streams)** for three reasons:
 
 1. **Drain throughput (1.7x–3.0x faster).** Design A claims, increments attempts, assigns a
    fencing claim token, and records the lease deadline in a single atomic Lua script. Design B
@@ -46,5 +46,3 @@ We selected **Design A** and rejected **Design B (Redis Streams)** for four conc
    stale consumer pruning (`XGROUP DELCONSUMER`), `XDEL` tombstone trimming, and an external
    fencing-token Hash anyway. Design A keeps all state in plain Lists, ZSETs, and Hashes with
    explicit bounded TTLs for deduplication keys.
-4. **Identical safety guarantees.** Both designs pass every crash, paused-worker, stale-ack,
-   lost-connection, and idle-recovery check with zero missing jobs while Redis retains data.

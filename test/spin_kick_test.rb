@@ -22,6 +22,9 @@ check "codec key", unpacked[0], "k:1"
 check "codec payload", unpacked[2], "line1\nline2:ok"
 check "codec nil field", unpacked[4].nil?, true
 
+fields = ["仕事", "notify", "🌸:お知らせ", "2", "id"]
+check "codec counts bytes after multibyte fields", SpinKick::Codec.unpack(SpinKick::Codec.pack(fields)) == fields, true
+
 # Correlation ID validation
 check "valid correlation_id", SpinKick.valid_correlation_id?("req-42_a.b:1"), true
 check "rejects blank correlation_id", SpinKick.valid_correlation_id?(""), false

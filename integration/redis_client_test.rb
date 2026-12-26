@@ -2,7 +2,8 @@
 
 require_relative "../lib/spin_kick/redis"
 
-url = ARGV[0] || "redis://127.0.0.1:6379/0"
+url = ARGV[0] || ENV.fetch("REDIS_URL")
+prefix = "sk-#{Process.pid}-#{rand(1_000_000_000)}"
 $failures = 0
 
 def check(label, actual, expected)
@@ -13,15 +14,15 @@ end
 
 r = SpinKick::RedisClient.new(url)
 check "ping", r.call("PING"), "PONG"
-check "set/get", [r.call("SET", "sk:k1", "hello\r\nworld"), r.call("GET", "sk:k1")].join("|"), "OK|hello\r\nworld"
-check "nil bulk", r.call("GET", "sk:missing").nil?, true
+check "set/get", [r.call("SET", "#{prefix}:k1", "hello\r\nworld"), r.call("GET", "#{prefix}:k1")].join("|"), "OK|hello\r\nworld"
+check "nil bulk", r.call("GET", "#{prefix}:missing").nil?, true
 
 # Pipeline
 cmds = []
-10.times { |i| cmds << ["RPUSH", "sk:pipe", "v#{i}"] }
+10.times { |i| cmds << ["RPUSH", "#{prefix}:pipe", "v#{i}"] }
 res = r.pipeline(cmds)
 check "pipeline 10 pushes", res.last, 10
-check "llen after pipeline", r.call("LLEN", "sk:pipe"), 10
+check "llen after pipeline", r.call("LLEN", "#{prefix}:pipe"), 10
 
 # Lua script (EVALSHA auto-load)
 script = "return tonumber(ARGV[1]) + tonumber(ARGV[2])"
@@ -30,10 +31,10 @@ sha = r.call("SCRIPT", "LOAD", script)
 check "eval_script cached", r.eval_script(sha, script, [], ["19", "23"]), 42
 
 # Blocking read: immediate hit + timeout on empty
-r.call("LPUSH", "sk:ready", "job-1")
-moved = r.call("BLMOVE", "sk:ready", "sk:active", "RIGHT", "LEFT", "0.1")
+r.call("LPUSH", "#{prefix}:ready", "job-1")
+moved = r.call("BLMOVE", "#{prefix}:ready", "#{prefix}:active", "RIGHT", "LEFT", "0.1")
 check "blmove immediate", moved, "job-1"
-timed_out = r.call("BLMOVE", "sk:ready", "sk:active", "RIGHT", "LEFT", "0.05")
+timed_out = r.call("BLMOVE", "#{prefix}:ready", "#{prefix}:active", "RIGHT", "LEFT", "0.05")
 check "blmove timeout returns nil", timed_out.nil?, true
 
 # Reconnect after dropped connection
@@ -49,6 +50,18 @@ end
 check "detects dropped connection", dropped, true
 r.reconnect!
 check "reconnects cleanly", r.call("PING"), "PONG"
+
+begin
+  r.pipeline([["BADCOMMAND"], ["ECHO", "stale"]])
+rescue SpinKick::CommandError
+  check "pipeline error discards pending replies", r.call("PING"), "PONG"
+end
+begin
+  invalid = SpinKick::RedisClient.new(url, db: 2147483647)
+  invalid.connect
+rescue SpinKick::CommandError
+  check "failed SELECT closes socket", invalid.connected?, false
+end
 
 # Shutdown / close
 r.close

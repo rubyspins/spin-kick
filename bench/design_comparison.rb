@@ -310,7 +310,8 @@ def redis_used_memory_kb(r)
   0.0
 end
 
-url = ARGV[0] || "redis://127.0.0.1:6379/0"
+url = ARGV[0] || ENV.fetch("REDIS_URL")
+prefix = "sk-#{Process.pid}-#{rand(1_000_000_000)}"
 count = (ARGV[1] || "5000").to_i
 batch = (ARGV[2] || "16").to_i
 
@@ -318,8 +319,7 @@ r = SpinKick::RedisClient.new(url)
 
 puts "=== FAULT & CORRECTNESS TESTS ==="
 # 1. Design A fault tests: paused worker, stale ack rejection, lost conn during ack, idle recovery
-r.call("FLUSHDB")
-a = ListDesign.new(r, "da")
+a = ListDesign.new(r, "#{prefix}:da")
 a.enqueue("j1", "p1")
 a.enqueue("j2", "p2")
 now = 1_000_000
@@ -347,8 +347,7 @@ puts "Design A (Lists): stale_ack_rejected=#{stale_ok} fresh_ack=#{fresh_ok} con
 r_kill.close
 
 # 2. Design B fault tests: same checks with real sleep for Redis Streams idle ms
-r.call("FLUSHDB")
-b = StreamDesign.new(r, "db")
+b = StreamDesign.new(r, "#{prefix}:db")
 b.enqueue("j1", "p1")
 b.enqueue("j2", "p2")
 bw1 = b.claim(1, 100, "w1")
@@ -368,8 +367,7 @@ puts "Design B (Streams+Guard): stale_ack_rejected=#{b_stale_ok} fresh_ack=#{b_f
 
 puts "\n=== PERFORMANCE COMPARISON (count=#{count}, batch=#{batch}) ==="
 # Benchmark Design A
-r.call("FLUSHDB")
-a = ListDesign.new(r, "ba")
+a = ListDesign.new(r, "#{prefix}:ba")
 mem0 = redis_used_memory_kb(r)
 t0 = mono_us
 i = 0
@@ -410,8 +408,7 @@ mem_a_after = redis_used_memory_kb(r)
 puts "Design A (Lists):   enq=#{(count * 1e6 / enq_a_us).round} j/s, drain=#{(done_a * 1e6 / drain_a_us).round} j/s, mem_delta=#{(mem_a_peak - mem0).round(1)} KB, after_drain_delta=#{(mem_a_after - mem0).round(1)} KB, out=#{a.outstanding}"
 
 # Benchmark Design B
-r.call("FLUSHDB")
-b = StreamDesign.new(r, "bb")
+b = StreamDesign.new(r, "#{prefix}:bb")
 mem0 = redis_used_memory_kb(r)
 t0 = mono_us
 i = 0

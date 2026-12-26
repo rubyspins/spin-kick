@@ -2,7 +2,8 @@
 
 require_relative "../lib/spin_kick/pool"
 
-url = ARGV[0] || "redis://127.0.0.1:6379/0"
+url = ARGV[0] || ENV.fetch("REDIS_URL")
+prefix = "sk-#{Process.pid}-#{rand(1_000_000_000)}"
 $failures = 0
 
 def check(label, actual, expected)
@@ -36,13 +37,12 @@ class ConcurrentHandler
 end
 
 r = SpinKick.connect(url)
-r.call("FLUSHDB")
-q = SpinKick::Queue.new(r, namespace: "pool_test")
+q = SpinKick::Queue.new(r, namespace: "#{prefix}:pool_test")
 8.times { |i| q.enqueue("p-#{i}", "sleep", i.to_s) }
 
 handler = ConcurrentHandler.new(0.04)
 reg = SpinKick::Registry.new.register("sleep", handler)
-pool = SpinKick::Pool.new(url, reg, concurrency: 4, namespace: "pool_test", poll_ms: 20)
+pool = SpinKick::Pool.new(url, reg, concurrency: 4, namespace: "#{prefix}:pool_test", poll_ms: 20)
 
 t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 ran = pool.drain(20, batch_size: 1)
@@ -64,6 +64,27 @@ thr.join(2)
 
 check "pool.run completed 4 additional jobs", handler.keys.uniq.size, 12
 check "pool.run stopped cleanly", thr.alive?, false
+# Exercise the actual trap. Calling stop directly would hide a trap-context mutex error.
+pid = fork do
+  pool.run
+  exit! 0
+end
+begin
+  sleep 0.15
+  Process.kill("TERM", pid)
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
+  until Process.waitpid(pid, Process::WNOHANG)
+    raise "pool did not stop after TERM" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    sleep 0.02
+  end
+  finished = true
+  check "pool handles SIGTERM", $?.success?, true
+ensure
+  if !finished && Process.waitpid(pid, Process::WNOHANG).nil?
+    Process.kill("KILL", pid)
+    Process.wait(pid)
+  end
+end
 r.close
 
 puts $failures == 0 ? "all pool checks pass" : "#{$failures} checks failed"

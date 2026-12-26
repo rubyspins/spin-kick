@@ -69,8 +69,13 @@ module SpinKick
         @sock = nil
         raise ConnectionError, "failed to connect to #{@host}:#{@port}: #{e.message}"
       end
-      call("AUTH", @password) unless @password.nil? || @password.empty?
-      call("SELECT", @db.to_s) if @db > 0
+      begin
+        call("AUTH", @password) unless @password.nil? || @password.empty?
+        call("SELECT", @db.to_s) if @db > 0
+      rescue StandardError
+        close_socket
+        raise
+      end
       self
     end
 
@@ -122,6 +127,8 @@ module SpinKick
         end
         results
       rescue CommandError
+        # Unread replies must never be mistaken for the next command's reply.
+        close_socket
         raise
       rescue StandardError => e
         close_socket

@@ -4,7 +4,8 @@
 # Runs identically on CRuby and Spinel native (with --strict-rbs).
 require_relative "../lib/spin_kick"
 
-url = ARGV[0] || "redis://127.0.0.1:6379/0"
+url = ARGV[0] || ENV.fetch("REDIS_URL")
+prefix = "sk-#{Process.pid}-#{rand(1_000_000_000)}"
 $failures = 0
 
 def check(label, actual, expected)
@@ -46,12 +47,11 @@ class RetryLaterHandler
 end
 
 redis = SpinKick.connect(url)
-redis.call("FLUSHDB")
 
 check "loads without spinoff", defined?(Spinoff).nil?, true
 
 clock = SpinKick::ManualClock.new(1_800_000_000_000)
-q = SpinKick::Queue.new(redis, clock, SpinKick::Backoff.new(1000, 10_000), namespace: "sk_test", dedupe_ttl_ms: 60_000)
+q = SpinKick::Queue.new(redis, clock, SpinKick::Backoff.new(1000, 10_000), namespace: "#{prefix}:sk_test", dedupe_ttl_ms: 60_000)
 
 # 1. Enqueue + key deduplication + correlation ID
 id1 = q.enqueue("notif-1", "notify", '{"user":1}', correlation_id: "req-101")
@@ -161,7 +161,7 @@ killer.close
 q.enqueue("sig-1", "notify", "term-test")
 pid = fork do
   w_redis = SpinKick.connect(url)
-  w_q = SpinKick::Queue.new(w_redis, SpinKick::ManualClock.new(clock.now_ms + 10_000), namespace: "sk_test")
+  w_q = SpinKick::Queue.new(w_redis, SpinKick::ManualClock.new(clock.now_ms + 10_000), namespace: "#{prefix}:sk_test")
   w_reg = SpinKick::Registry.new.register("notify", NotifyHandler.new)
   w = SpinKick::Worker.new(w_q, w_reg, poll_ms: 50)
   w.run(trap_term: true)

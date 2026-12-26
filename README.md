@@ -7,7 +7,8 @@ binaries. Zero runtime dependencies — no `spin-off` and no third-party Redis g
 # Gemfile: gem "spin-kick"
 require "spin_kick"
 
-redis = SpinKick.connect(ENV.fetch("REDIS_URL", "redis://127.0.0.1:6379/0"))
+url = ENV.fetch("REDIS_URL", "redis://127.0.0.1:6379/0")
+redis = SpinKick.connect(url)
 jobs = SpinKick::Queue.new(redis)
 
 # Enqueue a keyed notification (deduplicated for dedupe_ttl_ms, default 24 hours):
@@ -71,7 +72,11 @@ native comparison measurements and why Streams lost.
 ```sh
 rbs -I sig validate
 ruby -I lib test/spin_kick_test.rb
-REDIS_URL=redis://127.0.0.1:6379/0 ruby -I lib test/redis_integration_test.rb
+# Use a disposable Redis instance. Each test writes its own keys.
+export REDIS_URL=redis://127.0.0.1:6379/0
+ruby integration/redis_client_test.rb
+ruby integration/redis_integration_test.rb
+ruby integration/pool_test.rb
 ```
 
 ## License

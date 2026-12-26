@@ -176,12 +176,6 @@ def discover_package(root, options:)
   lib_file = File.join(root, "lib", "#{require_name}.rb")
   fail_verify("Missing canonical implementation file lib/#{require_name}.rb", options: options) unless File.exist?(lib_file)
 
-  lib_version = File.read(lib_file)[/^\s*VERSION\s*=\s*"([^"]+)"/, 1]
-  fail_verify("Could not parse VERSION from lib/#{require_name}.rb", options: options) unless lib_version
-  if lib_version != toml_version
-    fail_verify("Version mismatch: spin.toml has #{toml_version}, lib/#{require_name}.rb has #{lib_version}", options: options)
-  end
-
   spec = Gem::Specification.load(gemspec_path)
   fail_verify("Failed to load #{gemspec_path}", options: options) unless spec
   if spec.name != gem_name || spec.version.to_s != toml_version
@@ -220,15 +214,10 @@ def consumer_script(require_spelling, const_name)
   <<~RUBY
     require "#{require_spelling}"
     puts "version=\#{#{const_name}::VERSION}"
-    puts "ascii=\#{#{const_name}.label("ruby")}"
-    puts "unicode=\#{#{const_name}.label("ルビー ruby")}"
-    puts "tags=\#{#{const_name}.join_tags(["ruby", "", "ルビー", nil, "native"])}"
-    begin
-      #{const_name}.label("   ")
-      puts "blank_error=missed"
-    rescue ArgumentError => e
-      puts "blank_error=\#{e.message}"
-    end
+    fields = ["仕事", "notify", "hello:world", "1", nil]
+    data = #{const_name}::Codec.pack(fields)
+    raise "job codec mismatch" unless #{const_name}::Codec.unpack(data) == fields
+    puts "retry_ms=\#{#{const_name}::Backoff.new.delay_ms(2)}"
   RUBY
 end
 

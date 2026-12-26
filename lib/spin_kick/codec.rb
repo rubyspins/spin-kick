@@ -43,8 +43,9 @@ module SpinKick
       pos = 0
       total = blob.bytesize
       while pos < total
-        colon = blob.index(":", pos)
-        break if colon.nil?
+        colon = pos
+        colon += 1 while colon < total && blob.getbyte(colon) != 58
+        break if colon == total
         len_str = blob.byteslice(pos, colon - pos)
         len = len_str.to_i
         pos = colon + 1

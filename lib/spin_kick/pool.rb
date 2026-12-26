@@ -34,7 +34,9 @@ module SpinKick
 
     def run(trap_term: true)
       @stopping = false
-      prev_term = Signal.trap("TERM") { stop } if trap_term
+      # A trap cannot acquire the mutex in stop. Let the coordinator do it.
+      terminate = false
+      prev_term = Signal.trap("TERM") { terminate = true } if trap_term
       threads = Array.new(@concurrency) do
         Thread.new do
           redis = SpinKick.connect(@url)
@@ -51,14 +53,29 @@ module SpinKick
           end
         end
       end
-      threads.each(&:join)
+      begin
+        while threads.all?(&:alive?)
+          break if terminate || @stopping
+          sleep 0.02
+        end
+      ensure
+        stop
+        threads.each do |thread|
+          thread.join
+        rescue StandardError
+          # Join siblings before re-raising the original error through Thread#value.
+          next
+        end
+      end
+      threads.each(&:value)
       nil
     ensure
-      Signal.trap("TERM", prev_term) if trap_term && prev_term
+      Signal.trap("TERM", prev_term) if trap_term
       @mutex.synchronize { @workers.clear }
     end
 
-    def drain(limit = 1000, batch_size: 16)
+    def drain(limit = 1000, batch_size: 1)
+      raise ArgumentError, "batch_size must be positive" if batch_size < 1
       return 0 if limit <= 0
 
       remaining = limit

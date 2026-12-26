@@ -5,6 +5,7 @@ ok   codec key: k:1
 ok   codec payload: line1
 line2:ok
 ok   codec nil field: true
+ok   codec counts bytes after multibyte fields: true
 ok   valid correlation_id: true
 ok   rejects blank correlation_id: false
 ok   rejects newline correlation_id: false

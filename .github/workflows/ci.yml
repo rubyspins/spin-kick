@@ -16,6 +16,24 @@ env:
   SPINEL_RELEASE_TAG: "2026.12.22.1"
 
 jobs:
+  redis:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - run: ruby integration/redis_client_test.rb
+      - run: ruby integration/redis_integration_test.rb
+      - run: ruby integration/pool_test.rb
+
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

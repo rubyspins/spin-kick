@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.0 (Unreleased)
+## 0.1.0 (2026-12-26)
+
+Initial release.
 
 - Zero-dependency RESP2 `SpinKick::RedisClient` verified on CRuby and Spinel native
   (TCP, pipelining, `EVALSHA`, blocking reads, reconnect, graceful close). Unsupported TLS and named ACL URLs raise before connecting.

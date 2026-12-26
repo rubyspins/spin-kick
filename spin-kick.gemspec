@@ -9,8 +9,8 @@ Gem::Specification.new do |spec|
   spec.summary = "Reliable Redis background jobs for CRuby and Spinel"
   spec.description = "At-least-once Redis job queue using atomic Lua scripts, active lease " \
                      "tracking, fencing claim tokens, bounded backoff retries, and operator " \
-                     "inspection. Zero dependency on spin-off; runs on CRuby and compiles " \
-                     "natively with Spinel."
+                     "inspection. Runs on CRuby and compiles natively with Spinel, with " \
+                     "no runtime gem dependencies."
   spec.license = "MIT"
   spec.homepage = "https://github.com/rubyspins/spin-kick"
   spec.metadata = {
@@ -26,6 +26,8 @@ Gem::Specification.new do |spec|
     "spin.toml",
     "spin-kick.rb",
     "spin_kick.rb",
+    *Dir.glob("docs/**/*.md", base: __dir__).sort,
+    *Dir.glob("examples/**/*.rb", base: __dir__).sort,
     *Dir.glob("lib/**/*.rb", base: __dir__).sort,
     *Dir.glob("sig/**/*.rbs", base: __dir__).sort,
   ].uniq

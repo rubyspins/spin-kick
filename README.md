@@ -1,7 +1,9 @@
 # SpinKick
 
 Reliable Redis background jobs for CRuby and native [Spinel](https://github.com/rubyspins/spinel)
-binaries. Zero runtime dependencies — no `spin-off` and no third-party Redis gems required.
+binaries. No runtime gem dependencies.
+
+Install with `gem install spin-kick`. The release is tested with Redis 7 and 8.
 
 ```ruby
 # Gemfile: gem "spin-kick"

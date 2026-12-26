@@ -11,6 +11,11 @@ bulk response. The claim script checks delayed and active keys after the
 acknowledgement. It scans when either key exists, including during a drain.
 The Redis job, retry, and deduplication records use the same formats.
 
+The pool shares a registry across native Spinel threads and connects each
+worker separately. A bounded drain reserves execution slots in memory. A
+worker leases its next job only as the previous job is acknowledged. When
+a pool process dies, a replacement can reclaim its leases after they expire.
+
 Bulk writes reserve IDs once per chunk and add accepted IDs in FIFO order.
 Redis 8 first checks legacy reservation keys, then uses
 [`HSETEX FNX PX`](https://redis.io/docs/latest/commands/hsetex/) to reserve exact

@@ -14,7 +14,7 @@ jobs = SpinKick::Queue.new(redis)
 # Enqueue a keyed notification (deduplicated for dedupe_ttl_ms, default 24 hours):
 jobs.enqueue("order-42-notify", "notify", '{"order":42}', correlation_id: "req-42")
 
-# Worker process (or SpinKick::Pool for concurrent threads on CRuby):
+# Worker process (or SpinKick::Pool for concurrent threads):
 class NotifyHandler
   def perform(job)
     # Same perform(job) and job.payload convention as SpinJobs
@@ -26,7 +26,9 @@ registry = SpinKick::Registry.new.register("notify", NotifyHandler.new)
 SpinKick::Worker.new(SpinKick::Queue.new(SpinKick.connect(url)), registry).run # until SIGTERM
 ```
 
-For concurrent I/O-bound workers on CRuby (one Redis connection per thread):
+The pool runs on CRuby and native Spinel. Each worker has its own Redis
+connection. Register handlers before starting the pool and synchronize any
+mutable state they share.
 
 ```ruby
 require "spin_kick/pool"

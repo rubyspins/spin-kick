@@ -27,6 +27,7 @@ if engine == "kick"
   # Counts accepted jobs and skips keys still within their deduplication window.
   queue.enqueue_many("notify", %w[welcome-42 welcome-43],
                      ['{"user":42,"kind":"welcome"}', '{"user":43,"kind":"welcome"}'])
+  # To run this handler concurrently, register it with SpinKick::Pool.
   registry = SpinKick::Registry.new.register("notify", handler)
   SpinKick::Worker.new(queue, registry).drain(10)
   redis.close

@@ -3,8 +3,8 @@
 require_relative "../spin_kick"
 
 module SpinKick
-  # Bounded concurrent worker pool for CRuby. Each worker thread owns its own
-  # RedisClient connection, overlapping I/O waits without sharing sockets.
+  # Bounded concurrent worker pool for CRuby and native Spinel.
+  # Each worker thread owns its Redis connection.
   #
   #   pool = SpinKick::Pool.new(url, registry, concurrency: 10)
   #   pool.run # until SIGTERM
@@ -78,6 +78,8 @@ module SpinKick
       raise ArgumentError, "batch_size must be positive" if batch_size < 1
       return 0 if limit <= 0
 
+      return drain_single_jobs(limit) if batch_size == 1
+
       remaining = limit
       ran = 0
       threads = Array.new(@concurrency) do
@@ -87,10 +89,13 @@ module SpinKick
             queue = Queue.new(redis, @clock, @backoff, namespace: @namespace, dedupe_ttl_ms: @dedupe_ttl_ms)
             loop do
               want = @mutex.synchronize do
-                break 0 if remaining <= 0 || @stopping
-                take = remaining < batch_size ? remaining : batch_size
-                remaining -= take
-                take
+                if remaining <= 0 || @stopping
+                  0
+                else
+                  take = remaining < batch_size ? remaining : batch_size
+                  remaining -= take
+                  take
+                end
               end
               break if want == 0
 
@@ -139,6 +144,62 @@ module SpinKick
         @workers.each(&:stop)
       end
       true
+    end
+
+    private
+
+    # Reserve execution slots in chunks to keep the mutex off the per-job path.
+    # Each Worker still leases one job at a time and uses atomic handoffs.
+    def drain_single_jobs(limit)
+      remaining = limit
+      quota = limit / @concurrency
+      quota = 1 if quota < 1
+      quota = 256 if quota > 256
+      threads = Array.new(@concurrency) do
+        Thread.new do
+          ran = 0
+          redis = SpinKick.connect(@url)
+          begin
+            queue = Queue.new(redis, @clock, @backoff, namespace: @namespace, dedupe_ttl_ms: @dedupe_ttl_ms)
+            worker = Worker.new(queue, @registry, lease_ms: @lease_ms, poll_ms: @poll_ms, on_event: @on_event)
+            @mutex.synchronize do
+              @workers << worker
+              worker.stop if @stopping
+            end
+            loop do
+              want = @mutex.synchronize do
+                take = @stopping ? 0 : [remaining, quota].min
+                remaining -= take
+                take
+              end
+              break if want == 0
+
+              completed = worker.drain(want)
+              ran += completed
+              if completed < want
+                @mutex.synchronize { remaining += want - completed }
+                break
+              end
+            end
+          ensure
+            @mutex.synchronize { @workers.delete(worker) } unless worker.nil?
+            redis.close
+          end
+          ran
+        end
+      end
+      total = 0
+      error = nil
+      threads.each do |thread|
+        begin
+          total += thread.value.to_i
+        rescue StandardError => e
+          error ||= e
+          stop
+        end
+      end
+      raise error unless error.nil?
+      total
     end
   end
 end

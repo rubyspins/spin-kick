@@ -96,6 +96,22 @@ jobs:
           [ ! -x ./bin/compat-report-test ] || ./bin/compat-report-test
           ./bin/verify --index
 
+      - name: Run native Redis pool and crash recovery
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d)"
+          spinel --strict-require --rbs sig --strict-rbs -I lib integration/pool_test.rb -o "${test_dir}/pool-test"
+          redis_id="$(docker run --rm --detach --publish 127.0.0.1::6379 redis:8)"
+          trap 'docker stop "$redis_id" >/dev/null' EXIT
+          for _ in {1..30}; do
+            if docker exec "$redis_id" redis-cli ping >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          redis_address="$(docker port "$redis_id" 6379/tcp)"
+          SPINEL_WORKERS=4 "${test_dir}/pool-test" "redis://${redis_address}/0"
+
   upstream-master:
     name: Track upstream matz/spinel master (non-blocking)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

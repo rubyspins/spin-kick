@@ -14,8 +14,8 @@
 - `enqueue_many` writes up to 500 jobs per Lua call. Redis 8 uses exact dedupe
   reservations with per-field expiry. Older Redis versions use expiring keys.
 - Jobs with the default retry policy defer separate attempt metadata until claim.
-- Optional `SpinKick::Pool` (`require "spin_kick/pool"`) for bounded multi-threaded CRuby
-  concurrency with one Redis connection per worker. Pool drains claim one job at a time
-  by default so waiting jobs do not consume their leases.
+- Optional `SpinKick::Pool` (`require "spin_kick/pool"`) for bounded concurrency on CRuby
+  and native Spinel. Each worker owns its Redis connection. Pool drains use
+  single-job handoffs by default.
 - Hand-written RBS signatures in `sig/spin_kick.rbs` and shared handler example for
   `spin-jobs` and `spin-kick`.

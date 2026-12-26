@@ -1,0 +1,50 @@
+# SpinKick Redis Design Decision
+
+## Native Spinel Redis Client Verification
+
+Before selecting a queue design, we verified a zero-dependency pure-Ruby RESP2 TCP client
+(`lib/spin_kick/redis.rb`, using stdlib `socket` only — no `redis` gem and no `spin-off`)
+on both CRuby 4.0.10 and Spinel native (`2026.12.22.1`, `--strict-require`):
+
+- TCP connection (`TCPSocket` + `TCP_NODELAY`): passed on both runtimes.
+- Binary-safe RESP2 commands, pipelining, and Lua `EVALSHA` / `SCRIPT LOAD`: passed on both runtimes.
+- Blocking reads (`BLMOVE` / `BLPOP` immediate wake-up and clean timeout): passed on both runtimes.
+- Disconnect detection (`CLIENT KILL`) and `reconnect!`: passed on both runtimes.
+- Graceful `close` / shutdown: passed on both runtimes.
+- Output parity: CRuby and native Spinel outputs matched byte for byte (`test/redis_client_test.rb`).
+
+## Lists vs. Streams Comparison
+
+Both designs were tested behind `bench/design_comparison.rb` against Redis 8.12.2
+(`appendonly yes`, `appendfsync everysec`, 5,000 jobs) on CRuby and Spinel native:
+
+| Metric | Design A: Lists + Atomic Lua + Active Lease ZSET | Design B: Streams + `XAUTOCLAIM` + Lua Token Guard |
+| --- | ---: | ---: |
+| CRuby drain (batch=16) | **39,143 j/s** | 14,584 j/s |
+| Spinel native drain (batch=16) | **51,408 j/s** | 16,872 j/s |
+| Spinel native drain (batch=1) | **11,874 j/s** | 6,806 j/s |
+| Spinel native enqueue (pipelined) | 89,287–111,284 j/s | 144,159 j/s |
+| Redis peak memory delta (5,000 jobs) | 803–872 KB | 676–753 KB |
+| Stale ack rejected after lease takeover | Yes (single atomic Lua check) | Yes only with extra external token Hash + extra round-trip per entry |
+| Lost connection during ack recovered | Yes (zero missing) | Yes (zero missing) |
+| Idle recovery (no new enqueues) | Yes (`ZRANGEBYSCORE active -inf now`) | Yes (`XAUTOCLAIM`) |
+
+## Selection: Design A (Lists + Atomic Lua + Active Lease ZSET)
+
+We selected **Design A** and rejected **Design B (Redis Streams)** for four concrete reasons:
+
+1. **Drain throughput (1.7x–3.0x faster).** Design A claims, increments attempts, assigns a
+   fencing claim token, and records the lease deadline in a single atomic Lua script. Design B
+   requires `XREADGROUP` / `XAUTOCLAIM` plus a separate claim-token write because raw `XACK`
+   does not verify which consumer currently owns the PEL entry — a paused original worker calling
+   plain `XACK` would silently acknowledge a newer worker's active attempt.
+2. **Native delayed retries and deterministic clocks.** Streams have no delayed-delivery primitive;
+   exponential backoff retries would still require an external delayed ZSET and re-`XADD`ing jobs
+   under new stream IDs. Design A uses one `delayed` ZSET and accepts `now_ms` explicitly, enabling
+   deterministic `ManualClock` testing for retries, leases, and stale-claim rejection.
+3. **Lower operational complexity.** Streams require consumer group lifecycle management,
+   stale consumer pruning (`XGROUP DELCONSUMER`), `XDEL` tombstone trimming, and an external
+   fencing-token Hash anyway. Design A keeps all state in plain Lists, ZSETs, and Hashes with
+   explicit bounded TTLs for deduplication keys.
+4. **Identical safety guarantees.** Both designs pass every crash, paused-worker, stale-ack,
+   lost-connection, and idle-recovery check with zero missing jobs while Redis retains data.

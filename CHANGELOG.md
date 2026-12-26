@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.0 (Unreleased)
+
+- Zero-dependency RESP2 `SpinKick::RedisClient` verified on CRuby and Spinel native
+  (TCP, pipelining, `EVALSHA`, blocking reads, reconnect, graceful close).
+- Reliable at-least-once `SpinKick::Queue` and `SpinKick::Worker` using Redis Lists,
+  atomic Lua scripts, active lease ZSET, fencing claim tokens, bounded exponential backoff,
+  keyed deduplication (`dedupe_ttl_ms`), and exhausted failure retention.
+- Optional `SpinKick::Pool` (`require "spin_kick/pool"`) for bounded multi-threaded CRuby
+  concurrency with one Redis connection per worker.
+- Hand-written RBS signatures in `sig/spin_kick.rbs` and shared handler example for
+  `spin-jobs` and `spin-kick`.

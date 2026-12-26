@@ -1,18 +1,26 @@
 # frozen_string_literal: true
 
-require_relative "lib/spin_kick"
+require_relative "lib/spin_kick/version"
 
 Gem::Specification.new do |spec|
   spec.name = "spin-kick"
   spec.version = SpinKick::VERSION
-  spec.authors = ["Library Maintainers"]
-  spec.summary = "Minimal CRuby and Spinel compatible Ruby library (spin-kick)."
-  spec.description = "Dependency-free Ruby library verified on both CRuby and Spinel."
+  spec.authors = ["SpinKick contributors"]
+  spec.summary = "Reliable Redis background jobs for CRuby and Spinel"
+  spec.description = "At-least-once Redis job queue using atomic Lua scripts, active lease " \
+                     "tracking, fencing claim tokens, bounded backoff retries, and operator " \
+                     "inspection. Zero dependency on spin-off; runs on CRuby and compiles " \
+                     "natively with Spinel."
   spec.license = "MIT"
-  spec.required_ruby_version = ">= 3.2"
+  spec.homepage = "https://github.com/rubyspins/spin-kick"
+  spec.metadata = {
+    "changelog_uri" => "https://github.com/rubyspins/spin-kick/blob/main/CHANGELOG.md",
+    "source_code_uri" => "https://github.com/rubyspins/spin-kick",
+  }
+  spec.required_ruby_version = ">= 3.3"
 
-  # Explicit file list works before the first git commit and ships both require spellings.
   spec.files = [
+    "CHANGELOG.md",
     "LICENSE",
     "README.md",
     "spin.toml",
@@ -22,6 +30,5 @@ Gem::Specification.new do |spec|
     *Dir.glob("sig/**/*.rbs", base: __dir__).sort,
   ].uniq
   spec.require_paths = ["lib"]
-  # rbs -I sig validate checks the signatures in sig/ (bin/verify runs it).
   spec.add_development_dependency "rbs", ">= 3.4", "< 5"
 end

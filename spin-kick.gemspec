@@ -16,6 +16,7 @@ Gem::Specification.new do |spec|
   spec.metadata = {
     "changelog_uri" => "https://github.com/rubyspins/spin-kick/blob/main/CHANGELOG.md",
     "source_code_uri" => "https://github.com/rubyspins/spin-kick",
+"rubygems_mfa_required" => "true"
   }
   spec.required_ruby_version = ">= 3.3"
 
@@ -29,7 +30,7 @@ Gem::Specification.new do |spec|
     *Dir.glob("docs/**/*.md", base: __dir__).sort,
     *Dir.glob("examples/**/*.rb", base: __dir__).sort,
     *Dir.glob("lib/**/*.rb", base: __dir__).sort,
-    *Dir.glob("sig/**/*.rbs", base: __dir__).sort,
+    *Dir.glob("sig/**/*.rbs", base: __dir__).sort
   ].uniq
   spec.require_paths = ["lib"]
   spec.add_development_dependency "rbs", ">= 3.4", "< 5"

@@ -11,9 +11,7 @@
 #   ruby -I ../spin-jobs/lib examples/shared_handler.rb jobs
 
 class NotificationHandler
-  def perform(job)
-    puts "delivered key=#{job.key} attempt=#{job.attempt_id} payload=#{job.payload}"
-  end
+  def perform(job) = puts "delivered key=#{job.key} attempt=#{job.attempt_id} payload=#{job.payload}"
 end
 
 engine = ARGV[0] || "kick"
@@ -26,7 +24,7 @@ if engine == "kick"
   queue = SpinKick::Queue.new(redis, namespace: "shared_example")
   # Counts accepted jobs and skips keys still within their deduplication window.
   queue.enqueue_many("notify", %w[welcome-42 welcome-43],
-                     ['{"user":42,"kind":"welcome"}', '{"user":43,"kind":"welcome"}'])
+    ['{"user":42,"kind":"welcome"}', '{"user":43,"kind":"welcome"}'])
   # To run this handler concurrently, register it with SpinKick::Pool.
   registry = SpinKick::Registry.new.register("notify", handler)
   SpinKick::Worker.new(queue, registry).drain(10)

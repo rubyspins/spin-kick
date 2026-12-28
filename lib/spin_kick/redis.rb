@@ -25,9 +25,8 @@ module SpinKick
 
     def self.parse_url(url)
       s = url.to_s
-      if s.include?("://") && !s.start_with?("redis://")
-        raise ArgumentError, "SpinKick only supports plain redis:// connections"
-      end
+      raise ArgumentError, "SpinKick only supports plain redis:// connections" if s.include?("://") && !s.start_with?("redis://")
+
       s = s[8..-1] if s.start_with?("redis://")
       password = nil
       at = s.index("@")
@@ -35,9 +34,8 @@ module SpinKick
         userinfo = s[0...at]
         s = s[(at + 1)..-1]
         colon = userinfo.index(":")
-        if !colon.nil? && colon > 0 && userinfo[0...colon] != "default"
-          raise ArgumentError, "named Redis ACL users are not supported"
-        end
+        raise ArgumentError, "named Redis ACL users are not supported" if !colon.nil? && colon > 0 && userinfo[0...colon] != "default"
+
         password = colon.nil? ? userinfo : userinfo[(colon + 1)..-1]
       end
       db = 0
@@ -60,14 +58,12 @@ module SpinKick
         p_str = s[(colon + 1)..-1]
         host = h unless h.empty?
         port = p_str.to_i
-        raise ArgumentError, "invalid Redis port" if port < 1 || port > 65535 || port.to_s != p_str
+        raise ArgumentError, "invalid Redis port" if port < 1 || port > 65_535 || port.to_s != p_str
       end
       [host, port, db, password]
     end
 
-    def connected?
-      !@sock.nil? && !@closed
-    end
+    def connected? = !@sock.nil? && !@closed
 
     def connect
       close_socket
@@ -120,6 +116,7 @@ module SpinKick
     # and reads all replies in order.
     def pipeline(commands)
       return [] if commands.empty?
+
       ensure_connected
       buf = +""
       i = 0
@@ -163,19 +160,17 @@ module SpinKick
       begin
         call_array(cmd)
       rescue CommandError => e
-        if e.message.start_with?("NOSCRIPT")
-          call("SCRIPT", "LOAD", script)
-          call_array(cmd)
-        else
-          raise
-        end
+        raise unless e.message.start_with?("NOSCRIPT")
+
+        call("SCRIPT", "LOAD", script)
+        call_array(cmd)
       end
     end
 
     # Cache the parts of a hot script call that are identical across requests.
     def script_prefix(sha, keys, arg_count)
       header = ["EVALSHA", sha, keys.length.to_s] + keys
-      encode_arguments(+"*#{header.length + arg_count}\r\n", header)
+      encode_arguments("*#{header.length + arg_count}\r\n", header)
     end
 
     def eval_with_prefix(prefix, script, args)
@@ -188,9 +183,7 @@ module SpinKick
       write_request(request)
     end
 
-    def call_array(args)
-      write_request(encode_command(args))
-    end
+    def call_array(args) = write_request(encode_command(args))
 
     private
 
@@ -209,23 +202,22 @@ module SpinKick
 
     def ensure_connected
       raise ConnectionError, "redis client is closed" if @closed
+
       connect if @sock.nil?
     end
 
     def close_socket
-      unless @sock.nil?
-        begin
-          @sock.close
-        rescue StandardError
-          nil
-        end
-        @sock = nil
+      return if @sock.nil?
+
+      begin
+        @sock.close
+      rescue StandardError
+        nil
       end
+      @sock = nil
     end
 
-    def encode_command(args)
-      encode_arguments(+"*#{args.length}\r\n", args)
-    end
+    def encode_command(args) = encode_arguments("*#{args.length}\r\n", args)
 
     def encode_arguments(out, args)
       i = 0
@@ -242,12 +234,14 @@ module SpinKick
     def read_line
       line = @sock.gets("\r\n")
       raise ConnectionError, "unexpected EOF from redis" if line.nil?
+
       line.byteslice(0, line.bytesize - 2)
     end
 
     def read_exact(n)
       buf = @sock.read(n)
       raise ConnectionError, "unexpected EOF reading #{n} bytes from redis" if buf.nil? || buf.bytesize < n
+
       buf
     end
 
@@ -264,11 +258,13 @@ module SpinKick
       elsif prefix == 36 # '$' Bulk String
         len = rest.to_i
         return nil if len < 0
+
         data = read_exact(len + 2)
         data.byteslice(0, len)
       elsif prefix == 42 # '*' Array
         count = rest.to_i
         return nil if count < 0
+
         arr = []
         i = 0
         while i < count

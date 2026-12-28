@@ -9,7 +9,7 @@ $failures = 0
 def check(label, actual, expected)
   ok = actual == expected
   $failures += 1 unless ok
-  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{ok ? "" : " (expected #{expected})"}"
+  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{" (expected #{expected})" unless ok}"
 end
 
 class ConcurrentHandler
@@ -75,6 +75,7 @@ begin
   deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
   until Process.waitpid(pid, Process::WNOHANG)
     raise "pool did not stop after TERM" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
     sleep 0.02
   end
   finished = true
@@ -87,9 +88,7 @@ ensure
 end
 # Hold five distinct leases and kill the process before any acknowledgement.
 class BlockedHandler
-  def perform(_job)
-    sleep 10
-  end
+  def perform(_job) = sleep 10
 end
 
 crash_namespace = "#{prefix}:crash"

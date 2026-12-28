@@ -8,7 +8,7 @@ $failures = 0
 def check(label, actual, expected)
   ok = actual == expected
   $failures += 1 unless ok
-  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{ok ? "" : " (expected #{expected})"}"
+  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{" (expected #{expected})" unless ok}"
 end
 
 check "init_count", SpinKick.init_count, 1
@@ -33,11 +33,9 @@ check "rejects newline correlation_id", SpinKick.valid_correlation_id?("a\nb"), 
 # Never downgrade TLS or silently select a different database or user.
 invalid_urls = 0
 ["rediss://:secret@localhost/0", "redis://localhost/typo", "redis://other:secret@localhost", "redis://localhost:0"].each do |url|
-  begin
-    SpinKick::RedisClient.parse_url(url)
-  rescue ArgumentError
-    invalid_urls += 1
-  end
+  SpinKick::RedisClient.parse_url(url)
+rescue ArgumentError
+  invalid_urls += 1
 end
 check "rejects unsupported Redis URLs", invalid_urls, 4
 

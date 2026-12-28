@@ -16,6 +16,9 @@ env:
   SPINEL_RELEASE_TAG: "2026.12.22.1"
 
 jobs:
+  lint:
+    uses: rubyspins/.github/.github/workflows/lint.yml@main
+
   redis:
     name: Redis ${{ matrix.redis }}
     strategy:

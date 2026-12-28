@@ -56,6 +56,7 @@ module SpinKick
       begin
         while threads.all?(&:alive?)
           break if terminate || @stopping
+
           sleep 0.02
         end
       ensure
@@ -104,9 +105,7 @@ module SpinKick
                 @mutex.synchronize { remaining += want }
                 break
               end
-              if jobs.length < want
-                @mutex.synchronize { remaining += (want - jobs.length) }
-              end
+              @mutex.synchronize { remaining += (want - jobs.length) } if jobs.length < want
 
               done_batch = []
               jobs.each do |job|
@@ -191,14 +190,13 @@ module SpinKick
       total = 0
       error = nil
       threads.each do |thread|
-        begin
-          total += thread.value.to_i
-        rescue StandardError => e
-          error ||= e
-          stop
-        end
+        total += thread.value.to_i
+      rescue StandardError => e
+        error ||= e
+        stop
       end
       raise error unless error.nil?
+
       total
     end
   end

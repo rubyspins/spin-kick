@@ -1,0 +1,29 @@
+# What reek found when spin-lint was added. Written by spin-lint --todo: fix and remove, don't add.
+detectors:
+  BooleanParameter:
+    exclude:
+    - SpinKick::Pool#run
+    - SpinKick::Queue#info
+    - SpinKick::Queue#list
+    - SpinKick::Queue#record_failure
+    - SpinKick::Worker#run
+  LongParameterList:
+    exclude:
+    - SpinKick::Info#initialize
+    - SpinKick::Job#initialize
+    - SpinKick::Pool#initialize
+    - SpinKick::Queue#build_info
+    - SpinKick::Queue#enqueue
+    - SpinKick::Queue#enqueue_chunk
+    - SpinKick::Queue#enqueue_many
+  MissingSafeMethod:
+    exclude:
+    - FlakyHandler
+    - SpinKick::Queue
+    - SpinKick::RedisClient
+  TooManyInstanceVariables:
+    exclude:
+    - SpinKick::Info
+    - SpinKick::Job
+    - SpinKick::Pool
+    - SpinKick::Queue

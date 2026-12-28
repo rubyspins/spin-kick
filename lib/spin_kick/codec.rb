@@ -6,14 +6,17 @@ module SpinKick
   # Bounded safe ASCII allowlist (1..128 bytes of [A-Za-z0-9._:-]) matching SpinJobs.
   def self.valid_correlation_id?(value)
     return false unless value.is_a?(String)
+
     len = value.bytesize
     return false if len == 0 || len > CORRELATION_ID_MAX_BYTES
+
     i = 0
     while i < len
       b = value.getbyte(i)
       ok = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
            b == 45 || b == 46 || b == 58 || b == 95
       return false unless ok
+
       i += 1
     end
     true
@@ -46,6 +49,7 @@ module SpinKick
         colon = pos
         colon += 1 while colon < total && blob.getbyte(colon) != 58
         break if colon == total
+
         len_str = blob.byteslice(pos, colon - pos)
         len = len_str.to_i
         pos = colon + 1

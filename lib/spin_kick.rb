@@ -29,9 +29,7 @@ module SpinKick
 
   def self.init_count = @init_count
 
-  def self.connect(url = "redis://127.0.0.1:6379/0")
-    RedisClient.new(url).connect
-  end
+  def self.connect(url = "redis://127.0.0.1:6379/0") = RedisClient.new(url).connect
 
   class SystemClock
     def now_ms = Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)
@@ -121,6 +119,7 @@ module SpinKick
 
     def register(name, handler)
       raise ArgumentError, "handler #{name} is already registered" if @handlers.key?(name)
+
       @handlers[name] = handler
       self
     end
@@ -444,8 +443,10 @@ module SpinKick
     def enqueue_many(handler, keys, payloads, version: 1, run_at_ms: nil, max_attempts: 5,
                      correlation_id: nil, dedupe_ttl_ms: nil)
       raise ArgumentError, "#{keys.length} keys but #{payloads.length} payloads" if keys.length != payloads.length
+
       check_options(max_attempts, correlation_id)
       return 0 if keys.empty?
+
       ensure_scripts
       now = @clock.now_ms
       due = run_at_ms.nil? ? now : run_at_ms
@@ -468,13 +469,12 @@ module SpinKick
 
     # Claims the next due job (promoting due delayed jobs and reclaiming expired leases)
     # with a unique fencing token, or returns nil when nothing is due.
-    def claim(lease_ms)
-      unpack_claim(fetch_job_rows(1, lease_ms, nil))
-    end
+    def claim(lease_ms) = unpack_claim(fetch_job_rows(1, lease_ms, nil))
 
     # Claims up to limit due jobs in one atomic Lua call.
     def claim_batch(limit, lease_ms)
       return [] if limit <= 0
+
       if limit == 1
         job = claim(lease_ms)
         return job.nil? ? [] : [job]
@@ -491,9 +491,7 @@ module SpinKick
 
     # Acknowledge one success and lease at most one next job. Returns nil if
     # the token was stale (nothing claimed) or the queue has no due work.
-    def finish_and_claim(job, lease_ms)
-      unpack_claim(fetch_job_rows(1, lease_ms, job))
-    end
+    def finish_and_claim(job, lease_ms) = unpack_claim(fetch_job_rows(1, lease_ms, job))
 
     # Acknowledges a claimed job if and only if its claim token still matches.
     # Returns false when the claim is stale (another worker took over after lease expiry).
@@ -509,6 +507,7 @@ module SpinKick
     # Acknowledges multiple jobs in a single pipeline round-trip. Returns Array[bool].
     def finish_many(jobs)
       return [] if jobs.empty?
+
       ensure_scripts
       cmds = []
       i = 0
@@ -543,6 +542,7 @@ module SpinKick
         [job.id.to_s, job.token.to_s, permanent ? "1" : "0", now.to_s, wait.to_s, err_entry]
       )
       return false if res == "stale"
+
       res.to_s
     end
 
@@ -570,14 +570,15 @@ module SpinKick
     def info(id, reveal: false)
       sid = id.to_s
       res = @redis.pipeline([
-        ["HGET", @k_jobs, sid],
-        ["HGET", @k_meta, sid],
-        ["HGET", @k_errors, sid],
-        ["ZSCORE", @k_active, sid],
-        ["ZSCORE", @k_failed, sid]
-      ])
+                              ["HGET", @k_jobs, sid],
+                              ["HGET", @k_meta, sid],
+                              ["HGET", @k_errors, sid],
+                              ["ZSCORE", @k_active, sid],
+                              ["ZSCORE", @k_failed, sid]
+                            ])
       blob = res[0]
       return nil if blob.nil?
+
       state = if !res[4].nil?
                 FAILED
               elsif !res[3].nil?
@@ -591,6 +592,7 @@ module SpinKick
     # Lists jobs in state ("pending", "running", or "failed"), up to limit.
     def list(state, limit = 50, reveal: false)
       return [] if limit <= 0
+
       ids = case state
             when FAILED
               @redis.call("ZRANGE", @k_failed, "0", (limit - 1).to_s)
@@ -608,6 +610,7 @@ module SpinKick
               []
             end
       return [] if ids.empty?
+
       cmds = []
       i = 0
       while i < ids.length
@@ -623,9 +626,7 @@ module SpinKick
       while j < ids.length
         base = j * 3
         blob = replies[base]
-        unless blob.nil?
-          out << build_info(ids[j].to_s, blob, replies[base + 1], replies[base + 2], state, reveal)
-        end
+        out << build_info(ids[j].to_s, blob, replies[base + 1], replies[base + 2], state, reveal) unless blob.nil?
         j += 1
       end
       out
@@ -634,12 +635,12 @@ module SpinKick
     # Counts jobs by state across ready+delayed (pending), active (running), failed, and done.
     def counts
       res = @redis.pipeline([
-        ["LLEN", @k_ready],
-        ["ZCARD", @k_delayed],
-        ["ZCARD", @k_active],
-        ["ZCARD", @k_failed],
-        ["GET", @k_done]
-      ])
+                              ["LLEN", @k_ready],
+                              ["ZCARD", @k_delayed],
+                              ["ZCARD", @k_active],
+                              ["ZCARD", @k_failed],
+                              ["GET", @k_done]
+                            ])
       {
         PENDING => res[0].to_i + res[1].to_i,
         RUNNING => res[2].to_i,
@@ -652,14 +653,13 @@ module SpinKick
     # Returns true if woken early by an enqueue, false on timeout.
     def wait_for_work(timeout_ms)
       return false if timeout_ms <= 0
+
       sec = timeout_ms / 1000.0
       res = @redis.call("BLPOP", @k_wake, sec.to_s)
       !res.nil?
     end
 
-    def reset_scripts!
-      @scripts_loaded = false
-    end
+    def reset_scripts! = @scripts_loaded = false
 
     private
 
@@ -691,9 +691,7 @@ module SpinKick
       decode_job(id, token, attempt.to_i, blob)
     end
 
-    def build_job(raw, offset)
-      decode_job(raw[offset].to_s, raw[offset + 1].to_s, raw[offset + 2].to_i, raw[offset + 3].to_s)
-    end
+    def build_job(raw, offset) = decode_job(raw[offset].to_s, raw[offset + 1].to_s, raw[offset + 2].to_i, raw[offset + 3].to_s)
 
     def decode_job(id, token, attempt, blob)
       fields = Codec.unpack(blob)
@@ -720,14 +718,15 @@ module SpinKick
 
     def ensure_scripts
       return if @scripts_loaded
+
       res = @redis.pipeline([
-        ["SCRIPT", "LOAD", ENQUEUE_LUA],
-        ["SCRIPT", "LOAD", CLAIM_LUA],
-        ["SCRIPT", "LOAD", ACK_LUA],
-        ["SCRIPT", "LOAD", FAIL_LUA],
-        ["SCRIPT", "LOAD", RETRY_FAILED_LUA],
-        ["SCRIPT", "LOAD", DISMISS_LUA]
-      ])
+                              ["SCRIPT", "LOAD", ENQUEUE_LUA],
+                              ["SCRIPT", "LOAD", CLAIM_LUA],
+                              ["SCRIPT", "LOAD", ACK_LUA],
+                              ["SCRIPT", "LOAD", FAIL_LUA],
+                              ["SCRIPT", "LOAD", RETRY_FAILED_LUA],
+                              ["SCRIPT", "LOAD", DISMISS_LUA]
+                            ])
       @sha_enq = res[0].to_s
       claim_keys = [@k_ready, @k_delayed, @k_active, @k_failed, @k_tokens, @k_jobs, @k_meta, @k_errors, @k_done]
       @claim_prefix = @redis.script_prefix(res[1].to_s, claim_keys, 4)
@@ -760,14 +759,14 @@ module SpinKick
         end
       end
       Info.new(sid, fields[0].to_s, fields[1].to_s, state, attempts, max_att, run_at,
-               err_msg, err_kind, fields[2].to_s, fields[4], reveal)
+        err_msg, err_kind, fields[2].to_s, fields[4], reveal)
     end
 
     def check_options(max_attempts, correlation_id)
       raise ArgumentError, "max_attempts must be at least 1" if max_attempts < 1
-      if !correlation_id.nil? && !SpinKick.valid_correlation_id?(correlation_id)
-        raise ArgumentError, "invalid correlation_id: #{correlation_id.inspect}"
-      end
+      return unless !correlation_id.nil? && !SpinKick.valid_correlation_id?(correlation_id)
+
+      raise ArgumentError, "invalid correlation_id: #{correlation_id.inspect}"
     end
   end
 
@@ -791,6 +790,7 @@ module SpinKick
         return :idle
       end
       return :idle if job.nil?
+
       outcome = perform_job(job)
       outcome == :performed ? acknowledge(job) : outcome
     end
@@ -798,6 +798,7 @@ module SpinKick
     # Runs up to limit due jobs, stopping on :idle. Returns how many ran.
     def drain(limit = 10)
       return 0 if limit <= 0 || @stopping
+
       ran = 0
       job = @queue.claim(@lease_ms)
       until job.nil?
@@ -811,6 +812,7 @@ module SpinKick
           acknowledge(job)
         end
         break if ran >= limit || @stopping
+
         job = @queue.claim(@lease_ms)
       end
       ran
@@ -827,6 +829,7 @@ module SpinKick
       until @stopping
         next if drain(1000) > 0
         break if @stopping
+
         slice = @poll_ms < 200 ? @poll_ms : 200
         begin
           @queue.wait_for_work(slice) if slice > 0
@@ -862,20 +865,18 @@ module SpinKick
     end
 
     def acknowledge(job)
-      begin
-        finished = @queue.finish(job)
-        outcome = finished ? :done : :stale
-        emit_event(finished ? "done" : "stale", job, "")
-        outcome
-      rescue ConnectionError
-        reconnect_quietly
-        emit_event("unrecorded", job, "")
-        :unrecorded
-      end
+      finished = @queue.finish(job)
+      outcome = finished ? :done : :stale
+      emit_event(finished ? "done" : "stale", job, "")
+      outcome
+    rescue ConnectionError
+      reconnect_quietly
+      emit_event("unrecorded", job, "")
+      :unrecorded
     end
 
     def settle_failure(job, message, kind, permanent, delay_ms)
-      state = @queue.record_failure(job, message, permanent: permanent, delay_ms: delay_ms, kind: kind)
+      state = @queue.record_failure(job, message, permanent:, delay_ms:, kind:)
       if state == false
         emit_event("stale", job, kind)
         return :stale
@@ -899,6 +900,7 @@ module SpinKick
     def emit_event(event, job, detail)
       cb = @on_event
       return if cb.nil?
+
       cb.call(event, job, detail)
     rescue StandardError
       nil

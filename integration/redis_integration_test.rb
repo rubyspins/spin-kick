@@ -11,25 +11,19 @@ $failures = 0
 def check(label, actual, expected)
   ok = actual == expected
   $failures += 1 unless ok
-  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{ok ? "" : " (expected #{expected})"}"
+  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{" (expected #{expected})" unless ok}"
 end
 
 class NotifyHandler
   attr_reader :seen
 
-  def initialize
-    @seen = []
-  end
+  def initialize = @seen = []
 
-  def perform(job)
-    @seen << "#{job.key}|#{job.payload}|#{job.attempt}|#{job.correlation_id}"
-  end
+  def perform(job) = @seen << "#{job.key}|#{job.payload}|#{job.attempt}|#{job.correlation_id}"
 end
 
 class FlakyHandler
-  def initialize
-    @succeed = false
-  end
+  def initialize = @succeed = false
 
   def succeed! = @succeed = true
 
@@ -176,12 +170,12 @@ check "no extra lease at limit", fast.counts[SpinKick::RUNNING], 0
 last = fast.claim(500)
 check "FIFO across bulk", last.key, "key-499"
 fast.finish(last)
-check "duplicate within a chunk", fast.enqueue_many("notify", ["x", "x"], ["日\x00", "ignored"], max_attempts: 1, correlation_id: "req.2"), 1
+check "duplicate within a chunk", fast.enqueue_many("notify", %w[x x], ["日\x00", "ignored"], max_attempts: 1, correlation_id: "req.2"), 1
 single = fast.claim(10)
 check "binary byte length", single.payload.bytesize, 4
 check "bulk correlation", single.correlation_id, "req.2"
 check "bulk custom attempts", fast.record_failure(single, "fail"), SpinKick::FAILED
-check "disabled dedupe", fast.enqueue_many("notify", ["y", "y"], ["1", "2"], dedupe_ttl_ms: 0), 2
+check "disabled dedupe", fast.enqueue_many("notify", %w[y y], %w[1 2], dedupe_ttl_ms: 0), 2
 check "fused drain until empty", fast_worker.drain(10), 2
 check "done after empty fused claim", fast.counts[SpinKick::DONE], 504
 
@@ -189,14 +183,14 @@ check "done after empty fused claim", fast.counts[SpinKick::DONE], 504
 dedup = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:dedup")
 redis.call("SET", "#{prefix}:dedup:k:legacy", "old-id", "PX", "60000")
 check "legacy key blocks single enqueue", dedup.enqueue("legacy", "notify", "x").nil?, true
-check "legacy and repeated keys skipped", dedup.enqueue_many("notify", ["legacy", "left", "left", "right"], ["0", "1", "2", "3"]), 2
-check "mixed duplicates accept only new fields", dedup.enqueue_many("notify", ["left", "fresh", "right"], ["1", "2", "3"]), 1
+check "legacy and repeated keys skipped", dedup.enqueue_many("notify", %w[legacy left left right], %w[0 1 2 3]), 2
+check "mixed duplicates accept only new fields", dedup.enqueue_many("notify", %w[left fresh right], %w[1 2 3]), 1
 unique_jobs = dedup.claim_batch(3, 100)
 check "FIFO with duplicates", unique_jobs.map(&:key).join(","), "left,right,fresh"
 check "accepted jobs finish", dedup.finish_many(unique_jobs).all?, true
 check "completion preserves dedupe", dedup.enqueue("left", "notify", "x").nil?, true
-check "short-TTL job accepted", dedup.enqueue_many("notify", ["short", "long"], ["a", "b"], dedupe_ttl_ms: 2000), 2
-check "longer reservation accepted", !dedup.enqueue("longer", "notify", "c", dedupe_ttl_ms: 60000).nil?, true
+check "short-TTL job accepted", dedup.enqueue_many("notify", %w[short long], %w[a b], dedupe_ttl_ms: 2000), 2
+check "longer reservation accepted", !dedup.enqueue("longer", "notify", "c", dedupe_ttl_ms: 60_000).nil?, true
 check "second lease still blocked", dedup.enqueue("short", "notify", "x").nil?, true
 deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
 reopened = nil
@@ -214,7 +208,7 @@ end
 stop_registry = SpinKick::Registry.new
 stopping = SpinKick::Worker.new(fast, stop_registry)
 stop_registry.register("stop", StopHandler.new(stopping))
-fast.enqueue_many("stop", ["stop-1", "stop-2"], ["", ""])
+fast.enqueue_many("stop", %w[stop-1 stop-2], ["", ""])
 check "stop finishes current job only", stopping.drain(2), 1
 check "stop leaves next job ready", fast.counts[SpinKick::PENDING], 1
 check "stop leaves no lease", fast.counts[SpinKick::RUNNING], 0
@@ -242,7 +236,7 @@ check "busy dedupe still holds after completion", busy.enqueue("ready", "notify"
 
 # A process can die after Redis finishes one job and leases the next.
 handoff = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:handoff")
-handoff.enqueue_many("notify", ["left", "right"], ["a", "b"])
+handoff.enqueue_many("notify", %w[left right], %w[a b])
 pid = fork do
   child = SpinKick::Queue.new(SpinKick.connect(url), clock, namespace: "#{prefix}:handoff")
   left = child.claim(500)
@@ -265,7 +259,7 @@ legacy = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:legacy")
 redis.call("HSET", "#{prefix}:legacy:jobs", "1", SpinKick::Codec.pack(["old", "notify", "payload", "1", nil]))
 redis.call("HSET", "#{prefix}:legacy:meta", "1", "0:5:12345")
 redis.call("LPUSH", "#{prefix}:legacy:ready", "1")
-check "legacy due time", legacy.info("1").run_at, 12345
+check "legacy due time", legacy.info("1").run_at, 12_345
 old = legacy.claim(500)
 check "legacy payload", old.payload, "payload"
 check "legacy job finishes", legacy.finish(old), true

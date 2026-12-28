@@ -8,13 +8,9 @@
 
 require_relative "../lib/spin_kick/redis"
 
-def mono_us
-  Process.clock_gettime(Process::CLOCK_MONOTONIC, :microsecond)
-end
+def mono_us = Process.clock_gettime(Process::CLOCK_MONOTONIC, :microsecond)
 
-def real_ms
-  Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)
-end
+def real_ms = Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)
 
 # ---------------------------------------------------------------------------
 # Design A: Lists + atomic Lua claim/ack + active lease ZSET + claim tokens
@@ -141,9 +137,7 @@ class ListDesign
     jobs
   end
 
-  def wait_wake(timeout_s)
-    @r.call("BLPOP", "#{@ns}:wake", timeout_s.to_s)
-  end
+  def wait_wake(timeout_s) = @r.call("BLPOP", "#{@ns}:wake", timeout_s.to_s)
 
   def ack(id, token)
     @r.eval_script(@sha_ack, ACK_LUA,
@@ -161,9 +155,7 @@ class ListDesign
     @r.pipeline(cmds)
   end
 
-  def outstanding
-    @r.call("LLEN", "#{@ns}:ready").to_i + @r.call("ZCARD", "#{@ns}:active").to_i
-  end
+  def outstanding = @r.call("LLEN", "#{@ns}:ready").to_i + @r.call("ZCARD", "#{@ns}:active").to_i
 end
 
 # ---------------------------------------------------------------------------
@@ -229,9 +221,7 @@ class StreamDesign
     @seq = 0
   end
 
-  def enqueue(id, payload)
-    @r.eval_script(@sha_enq, ENQUEUE_LUA, ["#{@ns}:k:#{id}", @stream], [id, payload, "60000"])
-  end
+  def enqueue(id, payload) = @r.eval_script(@sha_enq, ENQUEUE_LUA, ["#{@ns}:k:#{id}", @stream], [id, payload, "60000"])
 
   def enqueue_many(ids, payloads)
     cmds = []
@@ -280,9 +270,7 @@ class StreamDesign
     jobs
   end
 
-  def ack(sid, token)
-    @r.eval_script(@sha_ack, ACK_LUA, [@stream, "#{@ns}:tokens", "#{@ns}:attempts"], [@group, sid, token]) == 1
-  end
+  def ack(sid, token) = @r.eval_script(@sha_ack, ACK_LUA, [@stream, "#{@ns}:tokens", "#{@ns}:attempts"], [@group, sid, token]) == 1
 
   def ack_many(pairs)
     cmds = []
@@ -303,9 +291,7 @@ end
 def redis_used_memory_kb(r)
   info = r.call("INFO", "memory")
   info.each_line do |line|
-    if line.start_with?("used_memory:")
-      return (line.split(":")[1].to_i / 1024.0).round(1)
-    end
+    return (line.split(":")[1].to_i / 1024.0).round(1) if line.start_with?("used_memory:")
   end
   0.0
 end
@@ -394,6 +380,7 @@ now_t = real_ms
 while done_a < count
   claimed = a.claim(batch, now_t, 30_000, "w1")
   break if claimed.empty?
+
   pairs = []
   k = 0
   while k < claimed.length
@@ -434,6 +421,7 @@ done_b = 0
 while done_b < count
   claimed = b.claim(batch, 30_000, "w1")
   break if claimed.empty?
+
   pairs = []
   k = 0
   while k < claimed.length

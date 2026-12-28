@@ -9,7 +9,7 @@ $failures = 0
 def check(label, actual, expected)
   ok = actual == expected
   $failures += 1 unless ok
-  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{ok ? "" : " (expected #{expected})"}"
+  puts "#{ok ? "ok  " : "FAIL"} #{label}: #{actual}#{" (expected #{expected})" unless ok}"
 end
 
 r = SpinKick::RedisClient.new(url)
@@ -28,7 +28,7 @@ check "llen after pipeline", r.call("LLEN", "#{prefix}:pipe"), 10
 script = "return tonumber(ARGV[1]) + tonumber(ARGV[2])"
 # Pre-load to get sha cleanly without digest dependency
 sha = r.call("SCRIPT", "LOAD", script)
-check "eval_script cached", r.eval_script(sha, script, [], ["19", "23"]), 42
+check "eval_script cached", r.eval_script(sha, script, [], %w[19 23]), 42
 
 # Reuse the fixed request bytes while serializing new binary arguments.
 binary_script = "return {KEYS[1],ARGV[1]}"
@@ -61,12 +61,12 @@ r.reconnect!
 check "reconnects cleanly", r.call("PING"), "PONG"
 
 begin
-  r.pipeline([["BADCOMMAND"], ["ECHO", "stale"]])
+  r.pipeline([["BADCOMMAND"], %w[ECHO stale]])
 rescue SpinKick::CommandError
   check "pipeline error discards pending replies", r.call("PING"), "PONG"
 end
 begin
-  invalid = SpinKick::RedisClient.new(url, db: 2147483647)
+  invalid = SpinKick::RedisClient.new(url, db: 2_147_483_647)
   invalid.connect
 rescue SpinKick::CommandError
   check "failed SELECT closes socket", invalid.connected?, false

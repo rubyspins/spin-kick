@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # End-to-end Redis integration & fault suite for SpinKick.
 # Runs identically on CRuby and Spinel native (with --strict-rbs).
 require_relative "../lib/spin_kick"

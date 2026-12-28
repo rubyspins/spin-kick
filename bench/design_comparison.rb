@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # Milestone 4 experiment: Lists + atomic Lua + active lease ZSET (Design A)
 # vs Streams + consumer groups + XAUTOCLAIM + token guard (Design B).
 #

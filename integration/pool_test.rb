@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 require_relative "../lib/spin_kick/pool"
 
 url = ARGV[0] || ENV.fetch("REDIS_URL")

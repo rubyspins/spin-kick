@@ -37,9 +37,9 @@ jobs:
       - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
         with:
           ruby-version: "3.4"
-      - run: ruby integration/redis_client_test.rb
-      - run: ruby integration/redis_integration_test.rb
-      - run: ruby integration/pool_test.rb
+      - run: ruby --enable-frozen-string-literal integration/redis_client_test.rb
+      - run: ruby --enable-frozen-string-literal integration/redis_integration_test.rb
+      - run: ruby --enable-frozen-string-literal integration/pool_test.rb
 
   verify:
     name: Verify (${{ matrix.os }})

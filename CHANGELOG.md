@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-29)
 
 - Ctrl-C stops a worker or a pool like SIGTERM: running jobs finish. A second Ctrl-C quits at once.
 

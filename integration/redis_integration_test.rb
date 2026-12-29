@@ -282,6 +282,38 @@ check "recovered dropped job after reconnect", recovered.key, "drop-1"
 check "finished recovered job", q.finish(recovered), true
 killer.close
 
+# 9b. enqueue_if: the marker and the job move together, once
+iq = SpinKick::Queue.new(redis, clock, SpinKick::Backoff.new, namespace: "#{prefix}:if", dedupe_ttl_ms: 60_000)
+marker = "#{prefix}:marker"
+check "enqueue_if from an unset marker", iq.enqueue_if(marker, "", "1", "slot-0", "notify", "p0", correlation_id: "req-if").nil?, false
+check "marker moved", redis.call("GET", marker), "1"
+check "enqueue_if from an old value", iq.enqueue_if(marker, "", "9", "slot-9", "notify", "p9"), false
+check "it moved and enqueued nothing", "#{redis.call("GET", marker)} #{iq.counts[SpinKick::PENDING]}", "1 1"
+check "a duplicate key moves the marker", iq.enqueue_if(marker, "1", "2", "slot-0", "notify", "p0").inspect, "nil"
+iq.enqueue_if(marker, "2", "3", "slot-1", "notify", "p1", run_at_ms: clock.now_ms + 500, max_attempts: 2)
+check "marker after both", redis.call("GET", marker), "3"
+first = iq.claim(1000)
+check "its job", "#{first.key}|#{first.payload}|#{first.correlation_id}", "slot-0|p0|req-if"
+check "a later one waits", iq.claim(1000).nil?, true
+clock.advance(500)
+later = iq.claim(1000)
+check "then is claimed", "#{later.key}|#{iq.info(later.id).max_attempts}", "slot-1|2"
+redis.call("SCRIPT", "FLUSH")
+check "after a script flush", iq.enqueue_if(marker, "3", "4", "slot-2", "notify", "p2").nil?, false
+racers = Array.new(2) do
+  fork do
+    r_redis = SpinKick.connect(url)
+    r_q = SpinKick::Queue.new(r_redis, SpinKick::ManualClock.new(clock.now_ms), namespace: "#{prefix}:race")
+    100.times { |i| r_q.enqueue_if("#{prefix}:race-marker", i.zero? ? "" : i.to_s, (i + 1).to_s, "race-#{i}-#{Process.pid}", "notify", "") }
+    r_redis.close
+    exit!(0)
+  end
+end
+racers.each { |racer| Process.wait(racer) }
+raced = SpinKick::Queue.new(redis, clock, namespace: "#{prefix}:race")
+check "two processes racing 100 moves enqueue 100 jobs", raced.counts[SpinKick::PENDING], 100
+check "the raced marker", redis.call("GET", "#{prefix}:race-marker"), "100"
+
 # 10. Graceful shutdown via worker.run + SIGTERM, and + Ctrl-C
 %w[TERM INT].each do |signal|
   q.enqueue("sig-#{signal}", "notify", "term-test")

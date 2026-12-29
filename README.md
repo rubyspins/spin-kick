@@ -61,6 +61,10 @@ reply. Each worker leases at most one job at a time. An `on_event`
 callback keeps the two calls separate so it can stop the worker after a success.
 `work_once` never claims a second job.
 
+`queue.enqueue_if(marker, from, to, key, handler, payload)` enqueues only while the Redis string
+`marker` holds `from` (`""` when it isn't set), and moves it to `to` in the same Lua call. It
+returns `false` when the marker holds something else. Use it to keep a producer's progress.
+
 For custom loops, `queue.finish_and_claim(job, lease_ms)` returns the next job
 or nil if there is no due work or the old token was stale. Use `finish` when
 you need the acknowledgement result separately.

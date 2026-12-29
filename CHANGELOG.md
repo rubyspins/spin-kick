@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Queue#enqueue_if(marker, from, to, key, handler, payload)` moves a Redis string and enqueues a job in one atomic step,
+  for schedulers and outboxes that keep their progress in Redis.
 - `lib/spin_kick/codec.rb` says `# strict: true`, and `.strict_todo.yml` keeps the other files from getting slower. The gem's behavior does not change.
 
 ## 0.1.2 (2026-12-29)

@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-29)
 
+- Needs Ruby 3.4 or later. Ruby 3.2 has reached the end of its life, and 3.3 does in March 2027.
 - `Queue#enqueue_if(marker, from, to, key, handler, payload)` moves a Redis string and enqueues a job in one atomic step,
   for schedulers and outboxes that keep their progress in Redis.
 - `lib/spin_kick/codec.rb` says `# strict: true`, and `.strict_todo.yml` keeps the other files from getting slower. The gem's behavior does not change.
-- Needs Ruby 3.4 or later. Ruby 3.2 has reached the end of its life, and 3.3 does in March 2027.
 
 ## 0.1.2 (2026-12-29)
 

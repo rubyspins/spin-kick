@@ -821,11 +821,14 @@ module SpinKick
       ran
     end
 
-    # Runs until stop (or SIGTERM when trap_term is true). Blocks on Redis wakeup
+    # Runs until stop (or SIGTERM or Ctrl-C when trap_term is true). Blocks on Redis wakeup
     # when idle and checks delayed/expired leases every poll_ms even when otherwise idle.
-    # Finishes any in-flight job before exiting.
+    # Finishes any in-flight job before exiting. A second Ctrl-C quits at once.
     def run(trap_term: true)
-      Signal.trap("TERM") { @stopping = true } if trap_term
+      if trap_term
+        Signal.trap("TERM") { @stopping = true }
+        Signal.trap("INT") { @stopping ? exit!(130) : @stopping = true }
+      end
       until @stopping
         next if drain(1000) > 0
         break if @stopping

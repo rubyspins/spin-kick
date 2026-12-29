@@ -100,6 +100,11 @@ jobs:
           [ ! -x ./bin/compat-report-test ] || ./bin/compat-report-test
           ./bin/verify --index
 
+      - name: Check strict mode
+        run: |
+          bundle install --quiet
+          bin/strict
+
       - name: Run native Redis pool and crash recovery
         if: runner.os == 'Linux'
         shell: bash

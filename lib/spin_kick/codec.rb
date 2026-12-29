@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+# strict: true
 
 module SpinKick
   CORRELATION_ID_MAX_BYTES = 128

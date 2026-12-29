@@ -141,6 +141,10 @@ module SpinKick
     def initialize: (RedisClient redis, ?_Clock clock, ?Backoff backoff, ?namespace: String, ?dedupe_ttl_ms: Integer) -> void
     def enqueue: (String key, String handler, String payload, ?version: Integer, ?run_at_ms: Integer?,
                   ?max_attempts: Integer, ?correlation_id: String?, ?dedupe_ttl_ms: Integer?) -> String?
+    # The job's id, nil for a duplicate key, false when the marker does not hold from.
+    def enqueue_if: (String marker, String from, String to, String key, String handler, String payload,
+                     ?version: Integer, ?run_at_ms: Integer?, ?max_attempts: Integer, ?correlation_id: String?,
+                     ?dedupe_ttl_ms: Integer?) -> untyped
     def enqueue_many: (String handler, Array[String] keys, Array[String] payloads, ?version: Integer,
                        ?run_at_ms: Integer?, ?max_attempts: Integer, ?correlation_id: String?,
                        ?dedupe_ttl_ms: Integer?) -> Integer

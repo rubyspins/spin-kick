@@ -202,6 +202,14 @@ module SpinKick
       return #ids
     LUA
 
+    MARKER_MOVED = "-1" # no job has this id
+    # Takes the marker's key, from and to off the end of ENQUEUE_LUA's inputs, then runs it.
+    ENQUEUE_IF_LUA = <<~LUA + ENQUEUE_LUA
+      local to, from, marker = table.remove(ARGV), table.remove(ARGV), table.remove(KEYS)
+      if (redis.call('GET', marker) or '') ~= from then return '-1' end
+      redis.call('SET', marker, to)
+    LUA
+
     ACK_FUNCTION = <<~LUA
       local function ack(id, tok, active, tokens, jobs, meta, errors, done)
         if redis.call('HGET', tokens, id) ~= tok then return 0 end
@@ -406,6 +414,7 @@ module SpinKick
       @serial = 0
       @scripts_loaded = false
       @sha_enq = ""
+      @sha_enq_if = ""
       @claim_prefix = ""
       @handoff_prefix = ""
       @sha_ack = ""
@@ -437,6 +446,25 @@ module SpinKick
       due = run_at_ms.nil? ? now : run_at_ms
       ttl = dedupe_ttl_ms.nil? ? @dedupe_ttl_ms : dedupe_ttl_ms
       enqueue_chunk(handler, [key], [payload], 0, 1, version, correlation_id, due, now, max_attempts, ttl)
+    end
+
+    # Moves the Redis string at marker from one value to another and enqueues the job, in one
+    # atomic step: a crash leaves both or neither, and of several callers with the same from
+    # only one gets through. from is "" for a marker that is not set. Returns false when the
+    # marker holds anything else; otherwise as enqueue, and a duplicate key moves it too.
+    def enqueue_if(marker, from, to, key, handler, payload, version: 1, run_at_ms: nil, max_attempts: 5,
+                   correlation_id: nil, dedupe_ttl_ms: nil)
+      check_options(max_attempts, correlation_id)
+      ensure_scripts
+      now = @clock.now_ms
+      due = run_at_ms.nil? ? now : run_at_ms
+      ttl = dedupe_ttl_ms.nil? ? @dedupe_ttl_ms : dedupe_ttl_ms
+      blob = Codec.pack([key, handler, payload, version.to_s, correlation_id])
+      blob << Codec.pack([due.to_s]) if max_attempts == 5 # as enqueue_chunk
+      names = [@k_seq, @k_jobs, @k_meta, @k_ready, @k_delayed, @k_wake, @k_dedupe, "#{@dedupe_prefix}#{key}", marker]
+      args = [due.to_s, now.to_s, ttl.to_s, max_attempts.to_s, @dedupe_prefix.bytesize.to_s, blob, from, to]
+      id = @redis.eval_script(@sha_enq_if, ENQUEUE_IF_LUA, names, args)
+      id == MARKER_MOVED ? false : id
     end
 
     # Bound each Lua call to 500 jobs and return the number accepted.
@@ -725,7 +753,8 @@ module SpinKick
                               ["SCRIPT", "LOAD", ACK_LUA],
                               ["SCRIPT", "LOAD", FAIL_LUA],
                               ["SCRIPT", "LOAD", RETRY_FAILED_LUA],
-                              ["SCRIPT", "LOAD", DISMISS_LUA]
+                              ["SCRIPT", "LOAD", DISMISS_LUA],
+                              ["SCRIPT", "LOAD", ENQUEUE_IF_LUA]
                             ])
       @sha_enq = res[0].to_s
       claim_keys = [@k_ready, @k_delayed, @k_active, @k_failed, @k_tokens, @k_jobs, @k_meta, @k_errors, @k_done]
@@ -735,6 +764,7 @@ module SpinKick
       @sha_fail = res[3].to_s
       @sha_retry = res[4].to_s
       @sha_dismiss = res[5].to_s
+      @sha_enq_if = res[6].to_s
       @scripts_loaded = true
       nil
     end

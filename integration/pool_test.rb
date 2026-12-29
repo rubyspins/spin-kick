@@ -62,26 +62,28 @@ thr.join(2)
 
 check "pool.run completed 4 additional jobs", handler.keys.uniq.size, 12
 check "pool.run stopped cleanly", thr.alive?, false
-# Exercise the actual trap. Calling stop directly would hide a trap-context mutex error.
-pid = fork do
-  pool.run
-  exit! 0
-end
-begin
-  sleep 0.15
-  Process.kill("TERM", pid)
-  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
-  until Process.waitpid(pid, Process::WNOHANG)
-    raise "pool did not stop after TERM" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-
-    sleep 0.02
+# Exercise the actual traps. Calling stop directly would hide a trap-context mutex error.
+%w[TERM INT].each do |signal|
+  pid = fork do
+    pool.run
+    exit! 0
   end
-  finished = true
-  check "pool handles SIGTERM", $?.success?, true
-ensure
-  if !finished && Process.waitpid(pid, Process::WNOHANG).nil?
-    Process.kill("KILL", pid)
-    Process.wait(pid)
+  begin
+    sleep 0.15
+    Process.kill(signal, pid)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 3
+    until Process.waitpid(pid, Process::WNOHANG)
+      raise "pool did not stop after #{signal}" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      sleep 0.02
+    end
+    finished = true
+    check "pool handles SIG#{signal}", $?.success?, true
+  ensure
+    if !finished && Process.waitpid(pid, Process::WNOHANG).nil?
+      Process.kill("KILL", pid)
+      Process.wait(pid)
+    end
   end
 end
 # Hold five distinct leases and kill the process before any acknowledgement.

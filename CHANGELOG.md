@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Ctrl-C stops a worker or a pool like SIGTERM: running jobs finish. A second Ctrl-C quits at once.
+
 ## 0.1.1 (2026-12-28)
 
 - The code is formatted with [spin-lint](https://github.com/rubyspins/spin-lint). The gem's behavior does not change.

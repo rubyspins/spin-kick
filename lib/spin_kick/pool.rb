@@ -7,7 +7,7 @@ module SpinKick
   # Each worker thread owns its Redis connection.
   #
   #   pool = SpinKick::Pool.new(url, registry, concurrency: 10)
-  #   pool.run # until SIGTERM
+  #   pool.run # until SIGTERM or Ctrl-C
   class Pool
     attr_reader :concurrency
 
@@ -36,7 +36,10 @@ module SpinKick
       @stopping = false
       # A trap cannot acquire the mutex in stop. Let the coordinator do it.
       terminate = false
-      prev_term = Signal.trap("TERM") { terminate = true } if trap_term
+      if trap_term
+        prev_term = Signal.trap("TERM") { terminate = true }
+        prev_int = Signal.trap("INT") { terminate ? exit!(130) : terminate = true }
+      end
       threads = Array.new(@concurrency) do
         Thread.new do
           redis = SpinKick.connect(@url)
@@ -71,7 +74,10 @@ module SpinKick
       threads.each(&:value)
       nil
     ensure
-      Signal.trap("TERM", prev_term) if trap_term
+      if trap_term
+        Signal.trap("TERM", prev_term)
+        Signal.trap("INT", prev_int)
+      end
       @mutex.synchronize { @workers.clear }
     end
 

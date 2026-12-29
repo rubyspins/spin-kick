@@ -282,22 +282,24 @@ check "recovered dropped job after reconnect", recovered.key, "drop-1"
 check "finished recovered job", q.finish(recovered), true
 killer.close
 
-# 10. Graceful shutdown via worker.run + SIGTERM
-q.enqueue("sig-1", "notify", "term-test")
-pid = fork do
-  w_redis = SpinKick.connect(url)
-  w_q = SpinKick::Queue.new(w_redis, SpinKick::ManualClock.new(clock.now_ms + 10_000), namespace: "#{prefix}:sk_test")
-  w_reg = SpinKick::Registry.new.register("notify", NotifyHandler.new)
-  w = SpinKick::Worker.new(w_q, w_reg, poll_ms: 50)
-  w.run(trap_term: true)
-  w_redis.close
-  exit!(0)
+# 10. Graceful shutdown via worker.run + SIGTERM, and + Ctrl-C
+%w[TERM INT].each do |signal|
+  q.enqueue("sig-#{signal}", "notify", "term-test")
+  pid = fork do
+    w_redis = SpinKick.connect(url)
+    w_q = SpinKick::Queue.new(w_redis, SpinKick::ManualClock.new(clock.now_ms + 10_000), namespace: "#{prefix}:sk_test")
+    w_reg = SpinKick::Registry.new.register("notify", NotifyHandler.new)
+    w = SpinKick::Worker.new(w_q, w_reg, poll_ms: 50)
+    w.run(trap_term: true)
+    w_redis.close
+    exit!(0)
+  end
+  sleep 0.2
+  Process.kill(signal, pid)
+  _, st = Process.wait2(pid)
+  check "worker exited cleanly on SIG#{signal}", st.success?, true
+  check "sig-#{signal} completed before exit", q.counts[SpinKick::PENDING], 0
 end
-sleep 0.2
-Process.kill("TERM", pid)
-_, st = Process.wait2(pid)
-check "worker exited cleanly on SIGTERM", st.success?, true
-check "sig-1 completed before exit", q.counts[SpinKick::PENDING], 0
 
 redis.close
 puts $failures == 0 ? "all integration checks pass" : "#{$failures} checks failed"

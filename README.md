@@ -25,7 +25,7 @@ class NotifyHandler
 end
 
 registry = SpinKick::Registry.new.register("notify", NotifyHandler.new)
-SpinKick::Worker.new(SpinKick::Queue.new(SpinKick.connect(url)), registry).run # until SIGTERM
+SpinKick::Worker.new(SpinKick::Queue.new(SpinKick.connect(url)), registry).run # until SIGTERM or Ctrl-C
 ```
 
 The pool runs on CRuby and native Spinel. Each worker has its own Redis
@@ -36,7 +36,7 @@ mutable state they share.
 require "spin_kick/pool"
 
 pool = SpinKick::Pool.new(url, registry, concurrency: 10)
-pool.run # until SIGTERM
+pool.run # until SIGTERM or Ctrl-C
 ```
 
 See [`examples/shared_handler.rb`](examples/shared_handler.rb) for a single handler class

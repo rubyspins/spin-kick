@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # SpinKick: reliable Redis background jobs for CRuby and Spinel.
 # Zero dependency on spin-off or third-party Redis gems.
 #

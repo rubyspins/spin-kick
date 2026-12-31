@@ -1,6 +1,5 @@
-# frozen_string_literal: true
 # strict: true
 
 module SpinKick
-  VERSION = "0.2.0"
+  VERSION = "0.2.1"
 end

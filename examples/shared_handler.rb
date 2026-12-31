@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 # Demonstrates a single handler class running identically on BOTH SpinJobs (SQLite/PostgreSQL)
 # and SpinKick (Redis). Connection setup stays separate; direct Redis enqueue does not
 # participate in an application's SQL transaction.
